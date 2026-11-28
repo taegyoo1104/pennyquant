@@ -26,11 +26,11 @@ async def test_ranking_previous_day_base_reaches_cards_without_changing_focus(tm
         manager.publish(now)
         view=repo.get_control(VIEW)
         cards=focus_cards(view,now=now)
-        assert len(cards)==10  # Main dashboard shows the first ten focused symbols.
+        assert len(cards)==10  # 메인 대시보드는 집중 대상 종목 중 처음 10개를 표시한다.
         assert cards[0]['price']=='$101.00'
         assert cards[0]['change']==('+6.31%' if base=='95' else '—')
         assert len(manager.state['focus'])==20
-        # Display data never turns into strategy/order evidence or synthetic prices.
+        # 표시용 데이터가 전략·주문 근거나 합성 가격으로 바뀌면 안 된다.
         assert repo.all('orders')==[]
         assert all(r['last_price']=='101' for r in view['items'])
     finally:repo.close()

@@ -1,4 +1,4 @@
-"""Small trade-history pages without changing the ledger or CSV export."""
+"""장부나 CSV 내보내기를 바꾸지 않는 소규모 거래 이력 페이지이다."""
 from datetime import datetime
 
 PAGE_SIZE = 15

@@ -1,8 +1,8 @@
-"""One-time read-only recovery for PR68's expired second cleanup pass.
+"""PR68의 두 번째 정리 처리에서 유효 시간이 만료된 경우를 위한 일회성 읽기 전용 복구다.
 
-Does not authorize deletion or refresh a backup receipt. Verifies the last
-successful partial pass and unchanged OFFLINE Paper state, then hands off a
-PENDING startup check to the existing normal service (manual trading start).
+삭제를 허가하거나 백업 확인 기록을 갱신하지 않는다. 마지막으로 성공한
+부분 처리와 변경되지 않은 OFFLINE 모의거래 상태를 확인한 뒤,
+PENDING 시작 검사를 기존 일반 서비스에 전달한다(거래 시작은 수동).
 """
 from datetime import datetime, timedelta, timezone
 import fcntl
@@ -138,7 +138,7 @@ def recover():
     proof = ['python', '-u', '-', '--verify', receipt, digest(report)]
     source = Path(__file__).read_text()
     run(COMPOSE + ['run', '--rm', '--no-deps', '-T', 'app', *proof], input=source, timeout=90)
-    # Only the existing pre-open recovery is covered; never race into a session.
+    # 기존 장 시작 전 복구만 지원하며 거래 시간이 시작된 뒤까지 작업을 강행하지 않는다.
     calendar = '''from datetime import datetime,timezone
 from sessionquant.market.bars import session_bounds
 now=datetime.now(timezone.utc); bounds=session_bounds(now)
@@ -160,8 +160,8 @@ if not bounds or now>=bounds[0]: raise SystemExit("장전 복구만 지원합니
                'status': 'PENDING' if after == 'NEEDS_CLEANUP' else after,
                'reason': 'RECOVERED_AFTER_BACKUP_EXPIRY', 'probe_reason': reason,
                'previous_failure': previous, 'verified_retention_digest': digest(report)}
-    # Preserve the failure in the new summary. Never rewrite the actual backup
-    # timestamp, retention report, cursors or financial records.
+    # 실패 사실을 새 요약에 유지한다. 실제 백업 타임스탬프,
+    # 보존 정책 보고서, 커서, 재무 기록을 덮어쓰지 않는다.
     startup.persist(summary)
     try:
         run(['python3', 'deploy/gcp/startup_handoff.py', 'create'])

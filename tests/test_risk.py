@@ -68,8 +68,8 @@ def test_signal_and_account_validation_fail_closed():
 
 def test_market_calendar_holidays_dst_and_early_close():
     t = lambda value: datetime.fromisoformat(value)
-    assert not is_regular_session(t("2026-07-03T15:00:00+00:00"))  # observed Independence Day
-    assert not is_regular_session(t("2026-11-14T15:00:00+00:00"))  # Saturday
+    assert not is_regular_session(t("2026-07-03T15:00:00+00:00"))  # 독립기념일 대체 공휴일
+    assert not is_regular_session(t("2026-11-14T15:00:00+00:00"))  # 토요일
     assert is_regular_session(t("2026-10-30T13:30:00+00:00"))
     assert not is_regular_session(t("2026-11-02T13:30:00+00:00"))
     assert is_regular_session(t("2026-11-02T14:30:00+00:00"))

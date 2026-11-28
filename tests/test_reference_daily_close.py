@@ -1,4 +1,4 @@
-"""A forming daily candle must never become tomorrow's comparison close."""
+"""형성 중인 일봉이 다음 날의 비교 종가가 되어서는 안 된다."""
 from copy import deepcopy
 from datetime import datetime, timedelta
 

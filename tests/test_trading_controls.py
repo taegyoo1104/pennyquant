@@ -147,7 +147,7 @@ repo.close()
     app=AppTest.from_string(source).run(timeout=10)
     app.checkbox(key='confirm-sell-AAPL-'+state['run_id']).check().run()
     assert not app.exception and not app.button(key='sell-AAPL').disabled
-    # An accepted exit that is still active must remain blocked, even without an order yet.
+    # 수락된 청산이 아직 진행 중이면 주문이 아직 없더라도 계속 차단해야 한다.
     repo.save_state({'broker':{'positions':{'AAPL':{'qty':'0.1'}},'exit_intents':{'AAPL':{}}}})
     app.run()
     assert app.button(key='sell-AAPL').disabled

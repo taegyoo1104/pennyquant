@@ -1,10 +1,10 @@
-"""Explicitly armed Toss US whole-share LIMIT/DAY orders.
+"""명시적으로 활성화한 Toss 미국 정수 주식 LIMIT/DAY 주문.
 
-Contract: official REST OpenAPI 1.2.28, checked 2026-11-13. The server's
-clientOrderId cache expires after TEN MINUTES. This durable local journal never
-reuses an identifier, and never retries an ambiguous POST. Order history does
-not expose clientOrderId, so a create timeout without orderId needs operator
-reconciliation. The read-only market adapter remains read-only.
+계약: 2026-11-13에 확인한 공식 REST OpenAPI 1.2.28. 서버의
+clientOrderId 캐시는 10분 후 만료된다. 이 영속 로컬 원장은 식별자를
+재사용하지 않으며 결과가 불명확한 POST를 재시도하지 않는다. 주문 이력은
+clientOrderId를 제공하지 않으므로 orderId 없이 주문 생성 요청이 시간 초과되면
+운영자가 대사해야 한다. 읽기 전용 시장 어댑터는 읽기 전용으로 유지한다.
 """
 from __future__ import annotations
 
@@ -214,7 +214,7 @@ class TossBroker:
         return dict(item)
 
     async def reconcile(self) -> bool:
-        """Reconcile owned US holdings and all open orders before any live write."""
+        """실제 쓰기 작업 전에 관리 대상 미국 주식 보유분과 모든 미체결 주문을 대사한다."""
         async with self._lock:
             return await self._reconcile()
 
@@ -302,7 +302,7 @@ class TossBroker:
                     self.reconciled = False
                     self._save()
                     raise CapabilityUnavailable("Client order identifier was reused for a different intent")
-                # Never issue a second POST, including after the server's ten-minute cache.
+                # 서버의 10분 캐시가 만료된 후에도 두 번째 POST를 보내지 않는다.
                 return dict(existing)
             now = datetime.now(timezone.utc)
             if (not self.reconciled or self.halt_reasons or self.reconciled_at is None
@@ -333,13 +333,13 @@ class TossBroker:
                     "filled_amount": None, "commission": None, "tax": None,
                     "submitted_at": now.isoformat()}
             self.orders[request.client_order_id] = item
-            self._save()  # Write intent durably BEFORE the sole network mutation.
+            self._save()  # 단 한 번의 네트워크 변경 요청 전에 주문 의도를 영속 저장한다.
             try:
                 response = await self.market.client.post(BASE_URL + "/api/v1/orders", json=payload,
                     headers={"Authorization": "Bearer " + token,
                              "X-Tossinvest-Account": str(self.market.account_seq)})
                 if response.status_code >= 400:
-                    # 409 request-in-progress, 5xx and transport failures have ambiguous outcomes.
+                    # 409 요청 처리 중 응답, 5xx 응답, 전송 실패는 결과가 불명확하다.
                     if response.status_code in {400, 401, 403, 404, 422, 429}:
                         item["status"] = "REJECTED"
                         item["http_status"] = response.status_code

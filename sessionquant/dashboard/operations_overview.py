@@ -11,7 +11,7 @@ def _count(value):
 
 
 def home_focus(data, view, now):
-    """An older watchlist must not outlive the engine's current heartbeat label."""
+    """이전 감시목록을 엔진의 현재 하트비트 표시보다 오래 유효한 것으로 표시하지 않는다."""
     from .home_cards import focus_cards
     from ..market.close_display import closed_market
     if closed_market(now):
@@ -177,7 +177,7 @@ def render_operations(data, view, path, *, panel=None):
         for column, card in zip(summary[:2], cards):
             with column:
                 st.metric(card['label'], card['value'], help=card.get('help'))
-                # The concise home still distinguishes saved records from live data.
+                # 간결한 홈 화면에서도 저장된 기록과 실시간 데이터를 구분한다.
                 st.caption(card['detail'])
         summary[2].metric('모의 총자산',usd(account.get('equity')),help='마지막 저장 장부 기준입니다. 새 시세를 받기 전에는 이전 평가가 남아 있을 수 있습니다.')
         summary[3].metric('매수 가능 금액',usd(cash-reserved) if cash is not None and reserved is not None else '—')
@@ -248,7 +248,7 @@ def render_operations(data, view, path, *, panel=None):
 
 
 def render_home_news(data):
-    """Slow news fragment: one saved AI explanation, optional collection details."""
+    """느린 주기로 갱신되는 뉴스 조각이다. 저장된 AI 설명 하나와 선택적 수집 세부정보를 표시한다."""
     import streamlit as st
     from .explanation_panel import render_explanation_summary
     from .overview import link

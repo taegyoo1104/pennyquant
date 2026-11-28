@@ -1,4 +1,4 @@
-"""Defer another deletion pass when the original backup window is too short."""
+"""원래 백업의 유효 시간이 부족하면 추가 삭제 처리를 연기한다."""
 from datetime import datetime, timezone
 from pathlib import Path
 import re
@@ -12,8 +12,8 @@ def has_window(current, previous, now):
     stamp = datetime.fromisoformat(match[1].replace('Z', '+00:00'))
     if stamp.tzinfo is None or now < stamp:
         raise ValueError('백업 기록의 시각을 확인할 수 없습니다.')
-    # One worker has a 120s timeout plus 15s termination grace. Do not begin
-    # another pass that might reach its receipt check after the 1h deadline.
+    # 작업 프로세스 하나에 제한 시간 120초와 종료 유예 15초를 준다.
+    # 1시간 시한 이후에 확인 기록 검사에 도달할 가능성이 있는 추가 처리는 시작하지 않는다.
     return (now - stamp).total_seconds() <= 3600 - 150
 
 

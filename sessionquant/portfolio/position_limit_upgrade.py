@@ -1,4 +1,4 @@
-"""Explicit maintenance-only upgrade of an idle, flat strategy-lab ledger."""
+"""유휴 상태이며 보유 포지션이 없는 전략 실험 장부를 명시적 유지보수 작업으로만 업그레이드한다."""
 from contextlib import closing
 from copy import deepcopy
 from dataclasses import replace
@@ -40,7 +40,7 @@ def upgrade(repo, settings):
         if broker.positions or broker.get_open_orders() or broker.exit_intents:
             raise ValueError('보유·미체결·청산 요청이 남아 있습니다. 정리 완료 후 업데이트하세요.')
         if repo.backend == 'mysql':
-            # Count the entire ledger without loading a large order journal.
+            # 대용량 주문 이력을 불러오지 않고 전체 장부를 집계한다.
             pending = repo._execute("SELECT COUNT(*) FROM pq_order_intents WHERE namespace=%s "
                 "AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.kind'))='dashboard_command' "
                 "AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='pending'",

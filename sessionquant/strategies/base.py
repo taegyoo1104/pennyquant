@@ -1,4 +1,4 @@
-"""Causal, closed-bar strategy inputs shared by four experimental rules."""
+"""네 가지 실험 규칙이 공유하는 인과성을 지킨 확정 봉 전략 입력."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -33,7 +33,7 @@ class Strategy(Protocol):
 
 
 def session_vwap(bars: list[Bar]) -> float | None:
-    """Volume-weighted typical price from available session bars only."""
+    """사용 가능한 해당 거래일의 봉만으로 계산한 거래량 가중 대표 가격."""
     volume = sum(bar.volume for bar in bars)
     if volume <= 0:
         return None
@@ -41,10 +41,10 @@ def session_vwap(bars: list[Bar]) -> float | None:
 
 
 def prepare(context: StrategyContext, minimum_bars: int) -> tuple[list[Bar], NewsEvent] | None:
-    """Fail closed on stale/inconsistent inputs; future observations are invisible.
+    """오래되거나 일관되지 않은 입력은 차단하며 미래 관측값은 노출하지 않는다.
 
-    A one-minute bar is usable only after its declared close AND receipt. Missing
-    bars are not reconstructed. Data from other sessions/symbols is never mixed.
+    1분 봉은 명시된 종료 시각과 수신 시각이 모두 지난 뒤에만 사용할 수 있다.
+    누락된 봉을 재구성하지 않으며 다른 거래일·종목의 자료를 섞지 않는다.
     """
     now = utc(context.now)
     if not scan(context.snapshot, now, context.settings)[0]:
@@ -61,23 +61,23 @@ def prepare(context: StrategyContext, minimum_bars: int) -> tuple[list[Bar], New
         local = timestamp.astimezone(NEW_YORK)
         if local.date() != day or not time(9, 30) < local.time().replace(tzinfo=None) <= time(16):
             continue
-        # First observation wins. A later revision may contain hindsight and must
-        # not replace the original closed bar in a historical decision.
+        # 최초 관측을 사용한다. 이후 수정본에는 사후 정보가 포함될 수 있으므로
+        # 과거 판단에서 원래 확정 봉을 대체해서는 안 된다.
         observed.setdefault(timestamp, bar)
     bars = [observed[key] for key in sorted(observed)]
     if len(bars) < minimum_bars:
         return None
     if (now - utc(bars[-1].timestamp)).total_seconds() > 60 + context.settings.max_quote_age_seconds:
         return None
-    # Strategies compare adjacent one-minute bars, not arbitrary missing periods.
+    # 전략은 인접한 1분 봉을 비교하며 임의로 누락된 구간을 건너뛰지 않는다.
     recent = bars[-minimum_bars:]
     if any((utc(right.timestamp) - utc(left.timestamp)).total_seconds() != 60 for left, right in zip(recent, recent[1:])):
         return None
     news = positive_event(context.news, symbol, now, context.settings, analyses=context.analyses)
     if news is None:
         return None
-    # A trend that completed before the catalyst was received is not evidence
-    # of the market's response to that catalyst.
+    # 촉매를 수신하기 전에 완료된 추세는 해당 촉매에 대한
+    # 시장 반응의 증거가 아니다.
     if utc(bars[-1].timestamp) <= utc(news.received_at):
         return None
     return bars, news

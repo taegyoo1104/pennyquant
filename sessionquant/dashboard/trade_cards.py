@@ -1,4 +1,4 @@
-"""Readable, escaped paper execution cards for the home dashboard."""
+"""홈 대시보드용으로 이스케이프 처리한 읽기 쉬운 모의 체결 카드이다."""
 from html import escape
 
 from .instrument_names import korean_name

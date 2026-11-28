@@ -3,7 +3,7 @@ from ..market_reference.contracts import DEFAULT_REFERENCE_SYMBOLS, REFERENCES
 
 
 def stream_price_observation(stream, symbol, now):
-    """Shared display snapshot for the home cards and reference table."""
+    """홈 카드와 참고 표에서 공유하는 표시용 스냅숏이다."""
     from datetime import datetime, timezone
     from ..market_reference.trade_feed import samples, price_sample, timestamp, MAX_AGE
     from .session_app import decimal_value
@@ -45,7 +45,7 @@ def reference_benchmarks_visible(context):
 
 
 def observed_price(item, symbol, now, quotes=None):
-    """Display received prices without treating them as verified trading inputs."""
+    """수신한 가격을 검증된 매매 입력으로 간주하지 않고 표시한다."""
     from ..models import utc
     from .session_app import decimal_value
     choices = []

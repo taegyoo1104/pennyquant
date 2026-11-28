@@ -8,7 +8,7 @@ KEY='trade_control_state'
 
 
 def can_start(state):
-    """Paper can resume after the engine reports a completed operator liquidation."""
+    """엔진이 운영자 요청 청산의 완료를 보고한 뒤 모의매매를 재개할 수 있다."""
     if state.get('data_ready') is False or state.get('completed'):
         return False
     if state.get('status')=='WAITING' and not state.get('draining'):
@@ -161,8 +161,8 @@ def render_controls(repo,*,positions,now=None,environment=None,readonly=False,co
     else:st.write('**실행 상태 · '+status+'**')
     run=state['run_id']
     requests=[r for r in repo.recent('order_intents',200) if r.get('kind')=='dashboard_command' and r.get('run_id')==run]
-    # Reuse the display snapshot; request_command still reads the authoritative
-    # ledger again when a sell is actually submitted.
+    # 표시용 스냅샷을 재사용하되 실제 매도 제출 시 request_command는
+    # 기준 장부를 다시 읽는다.
     ledger = ledger_state if ledger_state is not None else repo.load_state() or {}
     selling=set((ledger.get('broker') or {}).get('exit_intents') or {})
     unresolved=[r for r in requests if r.get('status')=='pending']

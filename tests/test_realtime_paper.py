@@ -89,7 +89,7 @@ def test_strict_policy_still_blocks_same_inputs(observed):
 
 
 def delayed_candle_decision(value, *, seconds=61, missing=None, future=False):
-    """Closed 75-minute signal arrives before the next poll crosses a minute."""
+    """75분 확정봉 신호는 다음 조회가 분 경계를 넘기 전에 도착한다."""
     stamp = NOW+timedelta(seconds=seconds)
     rows = []
     for row in value.rows:

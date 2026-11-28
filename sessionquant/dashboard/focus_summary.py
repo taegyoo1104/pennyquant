@@ -1,4 +1,4 @@
-"""Small saved-price view; rendering never requests market data."""
+"""저장된 가격을 간결하게 표시하며 화면을 그릴 때 시장 데이터를 요청하지 않는다."""
 from datetime import datetime, timezone, timedelta
 
 from ..models import utc

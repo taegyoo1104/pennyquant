@@ -1,4 +1,4 @@
-"""Show the running dashboard's baked image identity without a remote lookup."""
+"""원격 조회 없이 실행 중인 대시보드 이미지에 내장된 식별정보를 표시한다."""
 from datetime import datetime, timedelta, timezone
 
 from ..build_info import read_build_info

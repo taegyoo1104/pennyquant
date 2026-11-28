@@ -1,10 +1,10 @@
-"""Small operational news snapshots, never a substitute for full replay evidence."""
+"""작은 운영용 뉴스 스냅숏이며 완전한 재생 근거를 대신하지 않는다."""
 
 REFERENCE_LIMIT = 16
 
 
 def _scalar(value):
-    # Never turn a shortened identifier into an apparently valid reference.
+    # 줄인 식별자를 유효한 참조처럼 보이게 만들어서는 안 된다.
     if value is None or type(value) in (bool, int, float):
         return value
     if isinstance(value, str) and len(value) <= 256:
@@ -20,10 +20,10 @@ def _references(values):
 
 
 def summarize(context, evidence):
-    """Copy bounded scalar decisions and version references, not article/reason trees.
+    """기사/사유 트리 대신 크기를 제한한 스칼라 판단값과 버전 참조를 복사한다.
 
-    Original context/evidence and order-linked selection archives are untouched.
-    Counts and omitted flags explicitly distinguish this sample from full replay.
+    원래의 문맥/근거와 주문에 연결된 선정 보관 기록은 그대로 둔다.
+    개수와 생략 표식으로 이 표본이 완전한 재생과 다름을 명시한다.
     """
     context = context if isinstance(context, dict) else {}
     evidence = evidence if isinstance(evidence, dict) else {}
@@ -33,7 +33,7 @@ def summarize(context, evidence):
     reasons = context.get('reasons') or []
     reasons = reasons if isinstance(reasons, list) else []
     decision['reason_count'] = len(reasons)
-    # Long free text is deliberately omitted, not mislabeled as complete.
+    # 긴 자유 텍스트는 의도적으로 생략하며 완전한 내용이라고 잘못 표시하지 않는다.
     decision['reason_sample'] = [r[:240] for r in reasons[:3] if isinstance(r, str)]
     score = context.get('candidate_score_signal') or {}
     if isinstance(score, dict):

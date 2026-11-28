@@ -1,8 +1,7 @@
-"""Observe Toss current prices without constructing a trading engine.
+"""매매 엔진을 만들지 않고 토스 현재가를 관측한다.
 
-Only the OAuth token and batch prices endpoints are used. A price observation is
-not a two-sided quote, a verified live feed, or permission to trade.
-"""
+OAuth 토큰과 일괄 가격 조회 경로만 사용한다. 가격 관측은
+매수·매도 양방향 호가나 검증된 실시간 시세, 매매 허가를 의미하지 않는다."""
 from __future__ import annotations
 
 import asyncio
@@ -44,8 +43,8 @@ def _guard_database(repo: Repository) -> None:
     runtime_kind = repo.get_control("runtime_kind")
     if repo.load_state() is not None or runtime_kind not in (None, "toss_monitor"):
         raise ValueError("This database belongs to a paper or another runtime; use a separate Toss monitor database")
-    # An unlabelled database with observations may be an older paper/demo DB.
-    # Only an empty, unclaimed database can be assigned a new runtime identity.
+    # 관측 기록은 있지만 용도 표시가 없는 DB는 이전 모의매매·데모 DB일 수 있다.
+    # 비어 있고 다른 실행에서 사용하지 않는 DB에만 새 실행 식별자를 지정한다.
     if runtime_kind is None and (repo.get_control("source") is not None or any(repo.all(kind) for kind in KINDS)):
         raise ValueError("This database already contains unclaimed data; use a separate Toss monitor database")
 
@@ -66,7 +65,7 @@ def _error(code: str, message: str, *, stage: str = "price_read", http_status: i
 
 
 def _safe_error(exc: Exception, adapter: TossMarketClient) -> dict:
-    # Inspect only a known request path, never serialize requests or exceptions.
+    # 알려진 요청 경로만 검사하고 요청이나 예외를 직렬화하지 않는다.
     stage = "price_read" if getattr(adapter, "_token", "") else "authentication"
     if isinstance(exc, httpx.HTTPStatusError):
         stage = "authentication" if exc.request.url.path == "/oauth2/token" else "price_read"
@@ -112,12 +111,11 @@ def _observations(payload, symbols: list[str], received_at: str) -> tuple[list[d
 async def monitor_toss(symbols: list[str], db_path: Path, *, interval_seconds: float = 3,
                        max_cycles: int | None = None, client: TossMarketClient | None = None,
                        on_ready: Callable[[], None] | None = None) -> int:
-    """Persist observed prices until stopped; return 0 on clean completion, 2 on a safe failure.
+    """중지할 때까지 관측 가격을 저장하고 정상 종료는 0, 안전하게 처리한 실패는 2를 반환한다.
 
-    Injected adapters remain caller-owned. The lease covers validation, startup,
-    all polls and cleanup. Cancellation propagates after recording stopped status.
-    No failure triggers token reissue or another polling cycle.
-    """
+    주입된 어댑터는 호출자가 계속 관리한다. 임대 잠금은 검증·시작·
+    모든 조회·정리 과정에 걸쳐 유지한다. 중지 상태를 기록한 뒤 취소를 전파한다.
+    실패로 인해 토큰을 재발급하거나 추가 조회 주기를 시작하지 않는다."""
     symbols = _configuration(symbols, interval_seconds, max_cycles)
     db_path = Path(db_path)
     with exclusive_lock(Path(str(db_path) + ".engine.lock"), message="another engine is already using this database"):
@@ -162,7 +160,7 @@ async def monitor_toss(symbols: list[str], db_path: Path, *, interval_seconds: f
             cycle = 0
             while max_cycles is None or cycle < max_cycles:
                 try:
-                    # The adapter authenticates lazily and reuses its cached token.
+                    # 어댑터는 필요할 때 인증하고 캐시된 토큰을 재사용한다.
                     payload = await adapter.prices(symbols)
                     received_at = now_utc().isoformat()
                     rows, missing, invalid = _observations(payload, symbols, received_at)
@@ -188,7 +186,7 @@ async def monitor_toss(symbols: list[str], db_path: Path, *, interval_seconds: f
                             repo.record("price_samples", {**row, "id": f"{row['symbol']}:{received_at}"})
                         _save_status(repo, next_status)
                 except Exception:
-                    # A rolled-back poll must not advance the success receipt.
+                    # 조회가 롤백되면 성공 수신 시각을 갱신하지 않는다.
                     status.update(status="error", error=_error("storage_error",
                         "Price observations could not be saved; the monitor stopped", stage="persistence"))
                     failed = True
@@ -196,8 +194,8 @@ async def monitor_toss(symbols: list[str], db_path: Path, *, interval_seconds: f
                         with repo.transaction():
                             _save_status(repo, status)
                     except Exception:
-                        # Disk or connection failures may also prevent saving a
-                        # diagnostic. Never expose the underlying exception.
+                        # 디스크·연결 오류로 진단 기록 저장도 실패할 수 있다.
+                        # 이때도 원본 예외를 노출하지 않는다.
                         pass
                     return 2
                 status = next_status

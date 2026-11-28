@@ -1,5 +1,5 @@
 #!/bin/bash
-# Read-only checks. Never submit orders or request an LLM generation.
+# 읽기 전용 검사다. 주문을 제출하거나 LLM 생성을 요청하지 않는다.
 set -Eeuo pipefail
 umask 077
 [[ $EUID == 0 && $(hostname -s) == sessionquant-paper ]] || { echo '운영 VM에서 sudo로 실행하세요.' >&2; exit 1; }

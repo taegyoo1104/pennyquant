@@ -1,7 +1,7 @@
-"""Toss read-only REST adapter, canonical OpenAPI v1.2.28 (2026-11-13).
+"""공식 OpenAPI v1.2.28(2026-11-13) 기준 토스 읽기 전용 REST 어댑터이다.
 
-No order-changing methods. OAuth token issuance is the sole POST operation.
-Tokens are memory-only. Use one adapter per client: reissuance invalidates old tokens.
+주문을 변경하는 메서드는 없다. OAuth 토큰 발급만 POST를 사용한다.
+토큰은 메모리에만 보관한다. 재발급하면 이전 토큰이 무효화되므로 클라이언트당 어댑터 하나를 사용한다.
 """
 from __future__ import annotations
 
@@ -102,7 +102,7 @@ class TossMarketClient:
         self._token = ""
         self._token_deadline = 0.0
         self._token_lock = asyncio.Lock()
-        # Conservative global pacing also fits 1 TPS account endpoints.
+        # 보수적인 전역 호출 간격은 초당 1건으로 제한된 계좌 엔드포인트에도 맞는다.
         self.limiter = RateLimiter(1)
 
     async def access_token(self) -> str:
@@ -112,7 +112,7 @@ class TossMarketClient:
             if not self._client_id or not self._client_secret:
                 raise CapabilityUnavailable("Set TOSS_CLIENT_ID and TOSS_CLIENT_SECRET outside source code")
             await self.limiter.wait()
-            # Never retry token POST: successful reissue invalidates the previous token.
+            # 재발급에 성공하면 이전 토큰이 무효화되므로 토큰 POST를 재시도하지 않는다.
             response = await self.client.post(BASE_URL + "/oauth2/token", data={
                 "grant_type": "client_credentials", "client_id": self._client_id,
                 "client_secret": self._client_secret,

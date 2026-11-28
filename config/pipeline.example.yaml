@@ -1,4 +1,4 @@
-# Paths are relative to this file. Secrets belong in environment variables.
+# 경로는 이 파일을 기준으로 해석한다. 비밀정보는 환경변수에 저장한다.
 db_path: ../data/system.db
 mode: paper
 strategy: pullback
@@ -19,12 +19,12 @@ ranking_types: [TOP_GAINERS, TOP_LOSERS, MARKET_TRADING_VOLUME, MARKET_TRADING_A
 symbols: []
 include_alpaca: true
 discover_with_toss: true
-# Toss rankings/quotes alone lack verified tradability, halt state and same-time
-# historical RVOL. Until a verified producer supplies complete snapshot/bar/
-# quote events, candidates remain WATCH and no entries are fabricated.
+# 토스 순위·호가만으로는 매매 가능 여부, 거래 정지 상태와 같은 시간대의
+# 과거 RVOL을 검증할 수 없다. 검증된 생산자가 완전한 스냅샷·봉·호가 이벤트를
+# 제공하기 전에는 후보를 WATCH 상태로 유지하며 임의로 진입하지 않는다.
 input_event_path: null
-# Exact company-specific primary-source mappings; add your watch companies.
-# Do not mark a broad news feed as a company-specific verified feed.
+# 기업별로 정확한 1차 출처를 연결한다. 감시할 기업을 추가한다.
+# 여러 기업을 다루는 뉴스 피드를 특정 기업의 검증된 피드로 표시하지 않는다.
 companies:
   AAPL:
     cik: '320193'

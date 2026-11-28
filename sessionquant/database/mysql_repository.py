@@ -355,7 +355,7 @@ class MySQLRepository:
         return False
 
     def record_fingerprints(self, kind, record_ids, *, include_payload=False):
-        """Hash JSON on the server so unchanged history does not cross the network."""
+        """서버에서 JSON 해시를 계산하여 변경되지 않은 이력이 네트워크를 통과하지 않게 한다."""
         table = self._kind(kind)
         ids = list(dict.fromkeys(record_ids))
         if any(not isinstance(item,str) for item in ids):
@@ -387,11 +387,11 @@ class MySQLRepository:
                 yield seq,json.loads(payload) if isinstance(payload,str) else payload
 
     def iter_credit_usage(self, checked_at, *, batch_size=500):
-        """Keep only credit fields and provably relevant/ambiguous usage rows.
+        """크레딧 필드와 관련성이 입증되었거나 불명확한 사용량 행만 유지한다.
 
-        captured_at cannot exclude legacy rows safely: invalid source timestamps
-        were replaced with import time. Validate fields on the server rather than
-        downloading full history, retaining uncertain rows for the caller.
+        잘못된 원본 타임스탬프가 가져오기 시각으로 대체되었으므로 captured_at만으로
+        기존 행을 안전하게 제외할 수 없다. 전체 이력을 내려받는 대신 서버에서 필드를
+        검증하고 불확실한 행은 호출자가 판단할 수 있도록 남긴다.
         """
         if type(batch_size) is not int or not 1 <= batch_size <= 2000:
             raise ValueError('페이지 크기를 확인하세요.')
@@ -422,9 +422,9 @@ class MySQLRepository:
             if len(rows)<batch_size:break
 
     def all(self, kind: str) -> list[dict]:
-        # Scan the existing namespace/sequence index in order. Allowing a filesort
-        # here can copy wide JSON values into a small per-connection sort buffer
-        # and fail with 1038 even when the VM has ample free RAM.
+        # 기존 네임스페이스/순번 인덱스를 순서대로 검사한다. 여기서 filesort를 허용하면
+        # 큰 JSON 값이 연결별 작은 정렬 버퍼에 복사되어 VM에 사용 가능한 RAM이
+        # 충분하더라도 1038 오류가 발생할 수 있다.
         rows = self._execute(f"SELECT payload FROM {self._kind(kind)} FORCE INDEX (ix_namespace_seq) WHERE namespace=%s ORDER BY seq",
                              (self.namespace,), fetch="all")
         return [self._decode(row[0]) for row in rows]
@@ -507,7 +507,7 @@ class MySQLRepository:
         return self._decode(row[0]) if row else default
 
     def update_control(self, name: str, update, default=None):
-        """Lock the namespace/key before reading so independent connections cannot lose updates."""
+        """독립적인 연결 사이에서 갱신이 유실되지 않도록 읽기 전에 네임스페이스/키를 잠근다."""
         self._control_name(name)
         with self.transaction():
             self._execute("INSERT INTO pq_controls(namespace,name,payload) VALUES(%s,%s,%s) "

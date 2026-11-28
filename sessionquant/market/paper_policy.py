@@ -1,4 +1,4 @@
-"""Explicit experimental Paper assumptions; never rewrite broker eligibility evidence."""
+"""실험용 Paper 가정을 명시하며 브로커의 주문 자격 근거를 다시 쓰지 않는다."""
 from ..models import utc
 from .scanner import EXCHANGES
 

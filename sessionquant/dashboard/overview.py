@@ -13,7 +13,7 @@ def style():
       --sq-muted:#9baec4;--sq-accent:#55dec5;
       --sq-content-top:calc(4.5rem + env(safe-area-inset-top, 0px))}
     .stApp {background:#091321;color:var(--sq-text)}
-    /* Leave room for Streamlit's fixed toolbar above every page's first label. */
+    /* 모든 페이지의 첫 레이블 위에 Streamlit 고정 도구 모음 공간을 확보한다. */
     .stMainBlockContainer {max-width:1440px;padding-top:var(--sq-content-top);padding-bottom:3rem}
     [data-testid="stSidebar"] {background:#0d1a2b;border-right:1px solid #223148}
     [data-testid="stSidebar"] h1 {font-size:1.45rem;letter-spacing:-.04em}
@@ -66,21 +66,21 @@ def style():
 
 def go(page, panel=None):
     import streamlit as st
-    # Widget state is applied before the sidebar is constructed on the full rerun.
+    # 전체 재실행에서는 사이드바를 구성하기 전에 위젯 상태를 적용한다.
     st.session_state['_dashboard_navigation'] = {'page':page, 'panel':panel}
 
 
 def link(label,page,panel=None):
     import streamlit as st
     if st.button(label,on_click=go,args=(page,panel),key='go-'+label):
-        # A fragment-only refresh keeps its captured page unchanged. Navigation
-        # needs an app rerun, outside the callback where rerun is a no-op.
+        # 조각만 갱신하면 캡처한 페이지가 그대로 유지된다. 페이지 이동에는
+        # 앱 재실행이 필요하며, 재실행이 동작하지 않는 콜백 밖에서 수행한다.
         st.rerun(scope='app')
 
 
 def main_news(data,view,now):
     from .news_panel import current_company_news
-    # Only the active ledger supplies holdings. Never merge actual and Paper positions.
+    # 활성 장부만 보유 내역을 제공한다. 실제 포지션과 모의 포지션은 합치지 않는다.
     actual=view['environment']=='LIVE_LOCAL'
     scoped=SimpleNamespace(actual_account=data.actual_account if actual else None,watchlist_state=data.watchlist_state)
     scoped_view={**view,'positions':[] if actual else view['positions']}
@@ -192,7 +192,7 @@ def render_account_overview(data,view,path,usage_path=None,usage_environment=Non
         from .session_app import decimal_value
         cash=decimal_value(account.get('cash'));reserved=decimal_value(account.get('reserved_cash'))
         cols[1].metric('모의 주문 가능 금액',usd(cash-reserved) if cash is not None and reserved is not None else '—')
-        # A bounded recent-execution query cannot establish the entire day's P&L.
+        # 범위가 제한된 최근 체결 조회만으로 하루 전체 손익을 확정할 수 없다.
         cols[2].metric('오늘 매매 손익','—',help='하루 전체 체결을 확인할 수 없어 비워 둡니다. 누적 손익은 매매 내역에서 확인하세요.')
     from .summary_panels import open_cost_repository
     cost_repo=None
@@ -290,7 +290,7 @@ def filter_trades(data):
     import pandas as pd
     from ..models import utc
     from .trade_reasons import execution_reasons
-    # Resolve an older order before applying the date filter to its later fill.
+    # 나중에 발생한 체결에 날짜 필터를 적용하기 전에 이전 주문을 확인한다.
     data.tables['executions'] = execution_reasons(data.tables['executions'],
         orders=data.tables['orders'], state=data.state)
     symbol=st.text_input('종목 필터',key='trade_symbol').strip().upper()

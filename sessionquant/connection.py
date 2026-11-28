@@ -1,9 +1,8 @@
-"""Read-only Toss authentication/current-price check with safe diagnostics.
+"""민감정보를 제외한 진단으로 토스 인증과 현재가를 읽기 전용으로 점검한다.
 
-This verifies one REST read, not real-time entitlement, consolidated quote
-coverage, market eligibility, or readiness to run news-driven paper trading.
-No credential, access token, raw response, account or order data is returned.
-"""
+REST 조회 한 번의 성공만 검증한다. 실시간 이용 권한, 통합 호가 범위,
+매매 적격성이나 뉴스 기반 모의매매의 실행 준비 상태를 보증하지 않는다.
+인증정보·접근 토큰·응답 원문·계좌·주문 데이터는 반환하지 않는다."""
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
@@ -34,7 +33,7 @@ def _failure(result: dict, stage: str, code: str, message: str, *, http_status: 
 
 
 def _price_summary(payload, symbol: str) -> dict:
-    """Allowlist the official PriceResponse fields; never return raw payloads."""
+    """공식 PriceResponse의 허용된 필드만 반환하고 원본 응답은 반환하지 않는다."""
     if not isinstance(payload, list):
         raise DataQualityError("invalid price response")
     matching = [item for item in payload if isinstance(item, dict) and item.get("symbol") == symbol]
@@ -53,19 +52,18 @@ def _price_summary(payload, symbol: str) -> dict:
     timestamp = item.get("timestamp")
     if timestamp is not None and not isinstance(timestamp, str):
         raise DataQualityError("invalid market timestamp")
-    # The official API permits a null/absent timestamp, for example when no
-    # trade time is available. Keep it unknown rather than inventing a time.
+    # 공식 API는 체결 시각을 알 수 없는 경우 등에서
+    # 시각이 null이거나 없을 수 있다. 임의로 채우지 않고 미확인으로 유지한다.
     market_time = utc(timestamp).isoformat() if timestamp is not None else None
     return {"last_price": str(price), "currency": "USD", "market_timestamp": market_time}
 
 
 async def check_toss(symbol: str = "AAPL", *, client: TossMarketClient | None = None) -> dict:
-    """Return a sanitized authentication + current-price endpoint report.
+    """민감정보를 제거한 인증·현재가 조회 보고서를 반환한다.
 
-    An injected adapter remains owned by its caller. With no injected adapter,
-    credentials are read only from environment variables and one temporary
-    adapter is created and closed. All network calls are OAuth and price reads.
-    """
+    주입된 어댑터는 호출자가 계속 관리한다. 어댑터가 주입되지 않으면
+    환경변수에서만 인증정보를 읽고 임시 어댑터 하나를 생성한 뒤 닫는다.
+    네트워크 호출은 OAuth 인증과 가격 조회에만 사용한다."""
     result = {
         "provider": "toss", "success": False, "symbol": None,
         "authentication": "not_checked", "price_read": "not_checked",
@@ -98,7 +96,7 @@ async def check_toss(symbol: str = "AAPL", *, client: TossMarketClient | None = 
         if not isinstance(token, str) or not token.strip():
             return _failure(result, stage, "invalid_auth_response", "The provider did not return a usable authentication response")
         result["authentication"] = "ok"
-        # Do not retain or display the token in the report.
+        # 보고서에 토큰을 저장하거나 표시하지 않는다.
         del token
         stage = "price_read"
         payload = await adapter.prices([symbol])
@@ -124,8 +122,8 @@ async def check_toss(symbol: str = "AAPL", *, client: TossMarketClient | None = 
         _failure(result, stage, "invalid_response" if stage != "configuration" else "invalid_configuration",
                  "The response or local configuration could not be validated; no live-feed or trading readiness is established")
     except Exception:
-        # Exceptions can contain response bodies, tokens or credential values.
-        # A diagnostic must never echo them, including unexpected provider errors.
+        # 예외에는 응답 본문·토큰·인증정보가 포함될 수 있다.
+        # 예상하지 못한 공급자 오류에서도 진단에 이러한 값을 노출하지 않는다.
         _failure(result, stage, "unexpected_error", "The check stopped unexpectedly; no live-feed or trading readiness is established")
     finally:
         if owns_client and adapter is not None:
@@ -137,7 +135,7 @@ async def check_toss(symbol: str = "AAPL", *, client: TossMarketClient | None = 
 
 
 async def run_check(symbol: str = "AAPL") -> int:
-    """Print only the sanitized report; return a CLI-compatible exit code."""
+    """민감정보를 제거한 보고서만 출력하고 CLI에서 사용할 종료 코드를 반환한다."""
     result = await check_toss(symbol)
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
     return 0 if result["success"] else 2

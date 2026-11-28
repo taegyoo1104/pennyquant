@@ -1,7 +1,7 @@
 #!/bin/bash
-# One-time migration on a helper VM. The OPERATING VM must be stopped and its
-# boot disk detached, snapshotted, then mounted rw as google-sq-operating-part1.
-# This disables only automatic startup; it never starts/repairs/edits MySQL.
+# 보조 VM에서 수행하는 일회성 마이그레이션이다. 운영 VM을 중지하고 해당
+# 부팅 디스크를 분리한 뒤 스냅샷을 생성하고 google-sq-operating-part1로 읽기/쓰기 마운트해야 한다.
+# 자동 시작만 비활성화하며 MySQL을 시작하거나 복구·수정하지 않는다.
 set -Eeuo pipefail
 [[ $EUID == 0 && $# == 1 ]] || { echo 'sudo bash offline_inspection_boot.sh 운영디스크마운트경로' >&2; exit 1; }
 root=$(realpath "$1")
@@ -13,8 +13,8 @@ sq_source=$(readlink -f "$(findmnt -n -o SOURCE --mountpoint "$root")")
    "$sq_source" != "$(readlink -f "$(findmnt -n -o SOURCE /)")" ]] || {
     echo '운영 디스크 장치가 다릅니다. 중단합니다.' >&2; exit 1;
 }
-# GCE may set a transient hostname without creating /etc/hostname. The primary
-# identity is the explicitly attached operating disk, not this optional file.
+# GCE는 /etc/hostname을 만들지 않고 임시 호스트 이름을 설정할 수 있다. 주된 식별 기준은
+# 이 선택적 파일이 아니라 명시적으로 연결한 운영 디스크다.
 if [[ -e "$root/etc/hostname" || -L "$root/etc/hostname" ]]; then
     [[ -f "$root/etc/hostname" && ! -L "$root/etc/hostname" ]] || {
         echo '호스트명 파일 형식을 확인하지 못했습니다. 중단합니다.' >&2; exit 1;
@@ -23,7 +23,7 @@ if [[ -e "$root/etc/hostname" || -L "$root/etc/hostname" ]]; then
         echo '다른 서버의 호스트명이 기록되어 있습니다. 중단합니다.' >&2; exit 1;
     }
 fi
-# Reject recovery masks rather than overwriting an existing incident procedure.
+# 기존 장애 대응 절차를 덮어쓰지 않도록 복구 마스크가 있으면 거부한다.
 for unit in sessionquant.service sessionquant-cost-guard.timer; do
     [[ -f "$root/etc/systemd/system/$unit" && ! -L "$root/etc/systemd/system/$unit" ]] || exit 1
 done

@@ -19,8 +19,8 @@ def current_report(report, now=None):
         except (TypeError,ValueError,KeyError,AttributeError):
             stale = True
         row['evaluation_age_seconds'] = age if age is not None and age >= 0 else None
-        # Preserve a small historical observation before expiry blanks live
-        # values. Repeated dashboard refreshes must not overwrite that evidence.
+        # 만료로 실시간 값이 비워지기 전에 작은 과거 관측을 보존한다.
+        # 대시보드를 반복 갱신해도 이 근거를 덮어쓰지 않아야 한다.
         if age is not None and age >= 0 and (row.get('last_evaluation') or {}).get('observed_at') != row['observed_at']:
             row['last_evaluation'] = {'observed_at':row['observed_at'],
                 'five_coverage':row['bars'].get('five_coverage'),
@@ -44,8 +44,8 @@ def current_report(report, now=None):
                 elapsed = max(0,int((min(now,utc(bars['session_close']))-utc(bars['session_open'])).total_seconds()//60))
                 if elapsed > bars.get('expected_minutes',0):
                     row['bars'] = {**bars,'status':'STALE','five_coverage':None,'fifteen_coverage':None}
-                    # The next one-minute collection window is separate from
-                    # the closed five-minute inputs actually used to decide.
+                    # 다음 1분 수집 구간은 실제 판단에 사용한
+                    # 확정 5분봉 입력과 별개다.
                     key = 'collection_warnings' if row.get('strategy_bars') else 'blockers'
                     row[key] = list(dict.fromkeys([*row.get(key,[]),'new_closed_minute_not_evaluated']))
             strategy_bars = row.get('strategy_bars')

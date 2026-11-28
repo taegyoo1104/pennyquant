@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start the stored-record UI only. Never starts the trading runtime.
+# 저장된 기록을 보는 UI만 시작한다. 거래 실행 환경은 시작하지 않는다.
 set -Eeuo pipefail
 cd /opt/sessionquant
 source deploy/gcp/lifecycle_lock.sh

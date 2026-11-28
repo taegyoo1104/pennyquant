@@ -1,4 +1,4 @@
-"""Opening-bell focus slots; membership is never permission to place an order."""
+"""개장 시각을 기준으로 한 집중 분석 슬롯이며 포함 여부가 주문 허가를 의미하지 않는다."""
 from datetime import timedelta
 
 from ..market.bars import session_bounds
@@ -25,9 +25,9 @@ def choose_scheduled(manager, metrics, now):
     boundary = opened if preopen else min(opened + ((now-opened)//step)*step,closed)
     slot = session+':preopen' if preopen else boundary.isoformat()
     next_at = opened if preopen else min(boundary+step,closed)
-    # A restart can expire every member while today's preopen slot stays marked
-    # selected. Retry an empty preparation list using fresh inputs; intraday
-    # membership still waits for the next opening-bell boundary.
+    # 재시작하면 모든 구성원이 만료되어도 오늘의 개장 전 슬롯은 선정된 것으로
+    # 표시될 수 있다. 빈 준비 목록은 최신 입력으로 재시도하되 장중
+    # 구성원 변경은 계속 개장 시각을 기준으로 한 다음 갱신 경계까지 기다린다.
     due = now < closed and (schedule.get('slot') != slot or not schedule.get('selected_once')
                            or (preopen and not previous))
     protected, pending = set(), False
@@ -45,8 +45,8 @@ def choose_scheduled(manager, metrics, now):
             elif (now < boundary+timedelta(seconds=config.focus_refresh_grace_seconds)
                     and five-timedelta(minutes=5) <= f <= five
                     and fifteen-timedelta(minutes=15) <= u <= fifteen):
-                # The boundary candle can arrive after the timer. Wait briefly,
-                # rather than evicting a correction before evaluating that candle.
+                # 경계 시점의 봉은 타이머보다 늦게 도착할 수 있다. 해당 봉을 평가하기 전에
+                # 조정 중인 종목을 제외하지 않도록 잠시 기다린다.
                 pending = True
     select = due and not pending
     selector = FocusSelector(config.focus_size,config.watchlist_data_max_age_seconds,

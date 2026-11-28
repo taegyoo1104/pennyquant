@@ -110,7 +110,7 @@ async def test_source_errors_do_not_prevent_existing_holdings_quote_polling(tmp_
     repo = Repository(tmp_path / "system.db")
     engine = EventEngine(Settings(), repository=repo)
     engine.manager.account.positions["HELD"] = Position("HELD", 1, 2, 0, 1.9, 2.2, NOW)
-    # Keep this test focused on provider orchestration rather than fills.
+    # 이 테스트는 공급자 호출 조율에 초점을 맞추고 체결은 다루지 않는다.
     engine.process = lambda event: None
     market = BrokenMarket()
     try:

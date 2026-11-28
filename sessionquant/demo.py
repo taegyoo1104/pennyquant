@@ -1,4 +1,4 @@
-"""Deterministic invented tape for integration checks, never market research data."""
+"""통합 검사를 위한 결정적 합성 시세다. 시장 연구용 실제 데이터가 아니다."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -14,12 +14,12 @@ NY = ZoneInfo("America/New_York")
 
 def demo_events() -> list[Event]:
     events = []
-    # Ten NY sessions across US DST change: UTC opening changes automatically.
+    # 미국 서머타임 전환을 포함한 뉴욕 거래일 10일. UTC 개장 시각은 자동으로 바뀐다.
     dates = ["2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30",
              "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06"]
     for index, day in enumerate(dates):
         opening = datetime.fromisoformat(day + "T09:30:00").replace(tzinfo=NY).astimezone(ZoneInfo("UTC"))
-        symbol = "DEMO"  # Deliberately fictional; no order routing exists.
+        symbol = "DEMO"  # 의도적으로 만든 가상 데이터이며 실제 주문 전달 경로는 없다.
         news_time = opening - timedelta(seconds=30)
         news = NewsEvent(id=f"synthetic-news-{day}", symbols=(symbol,),
             title="SYNTHETIC: Demo Company receives FDA approval for new treatment",
@@ -50,8 +50,8 @@ def demo_events() -> list[Event]:
             bar = Bar(symbol, close, close + timedelta(milliseconds=100), previous,
                 round(max(previous, price) + 0.006, 4), round(min(previous, price) - 0.006, 4), price, volume)
             events.append(Event("bar", bar))
-            # Future tradable quote at unchanged price permits a limit order to fill
-            # only after the signal. A second update permits synthetic exit orders.
+            # 가격이 같은 이후의 매매 가능 호가로 지정가 주문을 체결하되
+            # 신호 이후에만 체결한다. 두 번째 갱신은 합성 청산 주문을 허용한다.
             for seconds in (1, 2):
                 tick = close + timedelta(seconds=seconds)
                 events.append(Event("quote", Quote(symbol, tick, tick, bid, ask, 200, 200)))

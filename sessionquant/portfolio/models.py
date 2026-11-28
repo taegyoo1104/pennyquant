@@ -183,8 +183,8 @@ class FractionalOrder:
     lifecycle: list[dict] = field(default_factory=list)
 
     def _order_audit(self, *, create=False):
-        # Keep bounded annotations in the existing lifecycle format so older
-        # app images can still restore the same order/ledger after rollback.
+        # 제한된 주석 정보를 기존 수명주기 형식으로 보존하여 롤백 후에도
+        # 이전 앱 이미지가 동일 주문·장부를 복원할 수 있게 한다.
         if not self.lifecycle:
             if not create:
                 return {}
@@ -270,7 +270,7 @@ class FractionalFill:
     quote_received_at: datetime | None = None
     observed_latency: Decimal | None = None
     execution_mode: str = 'paper'
-    reason: str = ''  # Copy the originating order reason, including partial fills.
+    reason: str = ''  # 부분 체결을 포함해 원래 주문 사유를 복사한다.
 
 
 @dataclass(frozen=True)

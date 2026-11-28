@@ -11,7 +11,7 @@ CONTROL='session_llm_budget_v1'
 
 
 def last_briefing_at(state, now):
-    """Carry the one-hour interval across UTC day/month changes and restarts."""
+    """UTC 날짜·월 변경과 재시작 후에도 1시간 구간을 유지한다."""
     previous_month = (now.replace(day=1)-timedelta(days=1)).strftime('%Y-%m')
     values = [state.get(key,{}).get('briefing_last_call_at')
               for key in (previous_month,now.strftime('%Y-%m'))]
@@ -74,9 +74,9 @@ class BudgetLedger:
                 if last and now < last+timedelta(hours=1):
                     raise BudgetBlocked('브리핑은 직전 요청 후 한 시간 간격입니다', code='BRIEFING_INTERVAL')
             if stage == 'primary' and not briefing and not separate:
-                # The existing cap includes both news and briefing. Reserve a
-                # slice for regular-session narration, without increasing caps
-                # or clearing calls made before this version was deployed.
+                # 기존 한도에는 뉴스와 브리핑이 모두 포함된다. 한도를 늘리거나
+                # 이 버전 배포 전에 수행한 호출을 지우지 않고
+                # 정규장 해설에 사용할 일부 예산을 예약한다.
                 if (counts[stage] - briefing_days.get(day, 0) >=
                         self.settings.daily_primary_call_cap - self.settings.daily_briefing_reserved_calls):
                     raise BudgetBlocked('남은 일일 호출은 AI 브리핑용입니다', code='BRIEFING_DAILY_RESERVE')

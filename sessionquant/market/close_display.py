@@ -1,4 +1,4 @@
-"""Bounded, display-only closing records; never used for order decisions."""
+"""크기를 제한한 표시 전용 종가 기록이며 주문 판단에는 절대 사용하지 않는다."""
 from copy import deepcopy
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
@@ -23,7 +23,7 @@ def completed_session(now):
 
 def closed_market(now):
     bounds = session_bounds(now)
-    # Midnight is not a new premarket session. Keep the prior close until 04:00 ET.
+    # 자정은 새 프리마켓 세션의 시작이 아니다. 미국 동부 시각 04:00까지 이전 종가를 유지한다.
     return bounds is None or now >= bounds[1] or utc(now).astimezone(NY).hour < 4
 
 
@@ -41,7 +41,7 @@ def positive(value):
 
 
 def daily_close(data, bounds, received):
-    """Only same-session daily bars fetched after close; reject conflicting bars."""
+    """폐장 후 가져온 같은 거래 세션의 일봉만 허용하며 충돌하는 봉은 거부한다."""
     prior = completed_session(bounds[0])
     if not prior or received < bounds[1] or not isinstance(data, dict) or not isinstance(data.get('candles'), list):
         return None
@@ -83,7 +83,7 @@ class CloseDisplay:
         key = day_key(bounds)
         if self.state.get('session_date') != key:
             self.state = {'session_date': key, 'items': {}, 'focus': [], 'attempts': {}}
-        # Preserve the last nonempty regular-session focus through late data gaps.
+        # 늦게 도착하는 자료의 공백 동안에도 마지막으로 비어 있지 않았던 정규장 집중 대상을 유지한다.
         focus = [deepcopy(row) for row in watchlist.get('items', []) if row.get('focused') is True][:10]
         if self.state.get('captured_at') and (now - utc(self.state['captured_at'])).total_seconds() < 60:
             return
@@ -104,7 +104,7 @@ class CloseDisplay:
         due.sort(key=lambda s: (attempts.get(s, {}).get('count', 0), targets.index(s)))
         for symbol in due[:2]:
             result = await read(symbol)
-            if result is None:  # No capacity; retry on a later existing collector cycle.
+            if result is None:  # 여유 용량이 없으므로 이후의 기존 수집 주기에 재시도한다.
                 continue
             received = utc(result['received_at'])
             attempts[symbol] = {'count': attempts.get(symbol, {}).get('count', 0) + 1, 'at': received.isoformat()}

@@ -1,4 +1,4 @@
-"""Nightly backup reuse rejects unknown/changed data without reading all DB rows."""
+"""야간 백업 재사용은 DB의 모든 행을 읽지 않고도 미확인 데이터나 변경된 데이터를 거부한다."""
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
 import importlib.util
@@ -148,7 +148,7 @@ def test_failure_identifies_changed_check_without_exposing_private_values(checkp
 def test_snapshot_ignores_host_wall_clock_corrections(checkpoint, monkeypatch, jump):
     import time
     m, _, _ = checkpoint
-    # Restore the real reader, because the main fixture mocks snapshot().
+    # 주 픽스처가 snapshot()을 모의 처리하므로 실제 읽기 함수를 복원한다.
     spec = importlib.util.spec_from_file_location('real_checkpoint', DEPLOY/'nightly_checkpoint.py')
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     elapsed = [0]

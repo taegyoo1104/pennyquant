@@ -1,4 +1,4 @@
-"""Display provenance and preserve local recovery edits during a pinned update."""
+"""고정 버전 업데이트 중 출처를 표시하고 로컬 복구 수정 사항을 보존한다."""
 import base64
 from copy import deepcopy
 from datetime import timedelta
@@ -130,8 +130,8 @@ def test_previous_updater_chmod_does_not_block_next_content_update(checkout, tmp
     module.apply(repo, target, backup)
     assert run('rev-parse', 'HEAD') == target
     assert script.read_text() == 'next verified start\n'
-    # Git tracks executable/non-executable, while the updater's umask may
-    # intentionally withhold group/other read permissions.
+    # Git은 실행 가능 여부를 추적하지만, 업데이트 도구의 umask는
+    # 그룹/기타 사용자의 읽기 권한을 의도적으로 부여하지 않을 수 있다.
     assert script.stat().st_mode & 0o111 == 0
     saved = backup/'files/deploy/gcp/start.sh'
     assert saved.read_text() == 'new start\n' and saved.stat().st_mode & 0o777 == 0o755
@@ -160,7 +160,7 @@ def test_mode_recovery_is_limited_to_gcp_shell_helpers(checkout, tmp_path):
     repo, base, target, run, script = next_script_update(checkout, tmp_path)
     script.chmod(0o644)
     history = repo/'sessionquant/market/history.py'
-    # The arbitrary Python source is byte-identical to HEAD but not target.
+    # 이 임의의 Python 소스는 HEAD와 바이트 단위로 같지만 대상 버전과는 다르다.
     run('checkout', '--detach', target)
     history.write_text('future code\n')
     run('add', '.');run('commit', '-m', 'future')

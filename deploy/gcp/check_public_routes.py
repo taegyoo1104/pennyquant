@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Validate legacy viewer routes or an explicitly authenticated shared dashboard."""
+"""기존 뷰어 경로나 명시적으로 인증된 공유 대시보드를 검증한다."""
 import json
 from pathlib import Path
 import subprocess
 
 
 def verify_shared_runtime(*, allow_admin=False):
-    # Import the actual running image's access module. Missing/old code, missing
-    # credentials or local/unknown roles must fail before changing public routes.
+    # 실제 실행 중인 이미지의 접근 제어 모듈을 가져온다. 코드 누락이나 구버전 코드,
+    # 인증정보 누락 또는 로컬·알 수 없는 역할은 공개 경로를 바꾸기 전에 실패 처리한다.
     roles = ['shared', 'admin'] if allow_admin else ['shared']
     code = r'''
 import os, re

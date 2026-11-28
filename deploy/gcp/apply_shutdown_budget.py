@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply the reviewed shutdown-budget fix without restarting the app or timers."""
+"""앱이나 타이머를 재시작하지 않고 검토를 마친 종료 제한 시간 수정을 적용한다."""
 import argparse
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
@@ -18,8 +18,8 @@ import time
 from urllib.request import urlopen
 
 
-# Only these four small, reviewed host files can be installed. A revision pins
-# downloads; independent content hashes also reject unrelated/future changes.
+# 검토를 마친 이 작은 호스트 파일 네 개만 설치할 수 있다. 다운로드 대상은 리비전으로 고정하고,
+# 별도의 콘텐츠 해시로 무관한 변경이나 이후 변경도 차단한다.
 PAYLOADS = {
     "start.sh": ("7f1b9e92524ccf7852a588ba6e3115a765de8a46e432cf255d75515b7153ae44",
                  "8e7b7a1d8a5fecd8b0e18862e401cdcfbb81c285a8269a37f2e28d547df38f1a",
@@ -36,13 +36,13 @@ DEPENDENCIES = {
     "backup.sh": "2e6368166592e5a7a0e0b5faeb9e55959b0f194b793fda6397d30b70a2fa67fd",
 }
 SERVICES = ("sessionquant-market-close", "sessionquant-cost-guard")
-# The override is only for today's already-created transient service. Next boot
-# uses the updated start.sh, so no persistent override can outlive this fix.
+# 이 재정의는 오늘 이미 생성된 임시 서비스에만 적용한다. 다음 부팅에서는
+# 업데이트한 start.sh를 사용하므로 수정 이후까지 영구 재정의가 남지 않는다.
 DROPIN = "run/systemd/system/sessionquant-market-close.service.d/90-sessionquant-backup-budget.conf"
 DROPIN_BODY = b"[Service]\nTimeoutStartSec=4200\n"
-# Belongs to this transient timer, not merely this boot. systemd removes it
-# when start.sh replaces the unit, so an old pin cannot override a newly armed
-# holiday/calendar-failure deadline during a later service start.
+# 이는 현재 부팅 전체가 아니라 이 임시 타이머에 속한다. start.sh가 유닛을 교체하면 systemd가 제거하므로,
+# 이전 고정값이 이후 서비스 시작 시 새로 설정한
+# 휴장일 또는 거래일 조회 실패에 따른 종료 시한을 덮어쓸 수 없다.
 TIMER_DROPIN = "run/systemd/transient/sessionquant-market-close.timer.d/90-sessionquant-fixed-deadline.conf"
 REPO = "opt/sessionquant/deploy/gcp/"
 BACKUP_ROOT = "var/lib/sessionquant/update-backups"
@@ -123,8 +123,8 @@ def timer_snapshots(run_command, monotonic):
             raise ValueError("부팅 기준 종료 예약에 알 수 없는 시간 차이가 있습니다.")
         started = 0
         if rule[2] == "OnActiveUSec":
-            # systemd preserves this timestamp on reload, but recomputes an
-            # OnActiveSec deadline from *now* while coldplugging the timer.
+            # systemd는 다시 로드할 때 이 타임스탬프를 유지하지만 타이머 상태를 복원하면서
+            # OnActiveSec 시한을 *현재 시점* 기준으로 다시 계산한다.
             started = property_usec(run_command, timer, "Unit", "InactiveExitTimestampMonotonic")
             if not 0 < started <= monotonic() // 1000:
                 raise ValueError("최초 종료 예약 등록 시각을 확인할 수 없습니다.")
@@ -140,10 +140,10 @@ def timer_snapshots(run_command, monotonic):
 
 def original_deadlines(root, snapshots):
     targets = {name: row["original"] for name, row in snapshots.items()}
-    # The first installer saved exact deadlines but not a boot ID. Only accept
-    # a saved value if it agrees within one second with this boot's independent
-    # activation timestamp + duration. The activation timestamp is measured
-    # just after the initial timer arm. Never restore an arbitrary old deadline.
+    # 최초 설치 프로그램은 정확한 시한만 저장하고 부팅 ID는 저장하지 않았다. 저장된 값은
+    # 이번 부팅에서 독립적으로 확인한 활성화 타임스탬프와 지속 시간의 합과
+    # 1초 이내로 일치할 때만 허용한다. 활성화 타임스탬프는
+    # 최초 타이머 설정 직후 측정한다. 임의의 과거 시한은 복원하지 않는다.
     candidates = sorted((root / BACKUP_ROOT).glob("shutdown-budget-*/manifest.json"),
                         key=lambda p: p.stat().st_mtime, reverse=True)[:10]
     for path in candidates:
@@ -157,7 +157,7 @@ def original_deadlines(root, snapshots):
                     any(type(values[name]) is not int or abs(values[name] - target) > 1_000_000
                         for name, target in targets.items())):
                 continue
-            # Boot-based values are already exact and cannot use this tolerance.
+            # 부팅 기준 값은 이미 정확하므로 이 허용 오차를 적용할 수 없다.
             if any(row["base"] == "OnBootUSec" and values[name] != row["original"]
                    for name, row in snapshots.items()):
                 continue
@@ -168,7 +168,7 @@ def original_deadlines(root, snapshots):
 
 
 def timer_dropin(deadline):
-    # An empty timer expression clears earlier relative/calendar expressions.
+    # 빈 타이머 표현식은 앞서 지정한 상대 시간 및 달력 표현식을 지운다.
     return f"[Timer]\nOnActiveSec=\nOnBootSec={deadline}us\n".encode()
 
 
@@ -213,8 +213,8 @@ def atomic_write(path, body, mode, uid, gid):
 
 def apply(payloads, *, root=Path("/"), run_command=run, monotonic=time.monotonic_ns):
     validate_payloads(payloads)
-    # Network downloads complete before acquiring locks. A due timer must never
-    # be held off while this installer waits on network access.
+    # 잠금을 획득하기 전에 네트워크 다운로드를 완료한다. 설치 프로그램이 네트워크를 기다리는 동안
+    # 실행 시점이 된 타이머가 지연되어서는 안 된다.
     with ExitStack() as stack:
         for name in ("update", "stop", "backup"):
             path = root / f"run/sessionquant-{name}.lock"
@@ -227,8 +227,8 @@ def apply(payloads, *, root=Path("/"), run_command=run, monotonic=time.monotonic
         for marker in ("maintenance", "storage-blocked"):
             if (root / "etc/sessionquant" / marker).exists():
                 raise ValueError("기존 점검·저장 공간 차단을 먼저 확인하세요.")
-        # OnBootSec is an absolute CLOCK_MONOTONIC deadline on a VM. Container
-        # managers offset it by their own start time, so do not apply there.
+        # VM에서 OnBootSec은 CLOCK_MONOTONIC 기준의 절대 시한이다. 컨테이너
+        # 관리자는 자신의 시작 시간만큼 보정하므로 그 환경에는 적용하지 않는다.
         if run_command(["systemd-detect-virt"]) not in {"kvm", "qemu", "google"}:
             raise ValueError("이 도구는 GCP 운영 VM에서 실행해야 합니다.")
         before_timers = timer_snapshots(run_command, monotonic)
@@ -268,8 +268,8 @@ def apply(payloads, *, root=Path("/"), run_command=run, monotonic=time.monotonic
             atomic_write(backup / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode(),
                          0o600, os.geteuid(), os.getegid())
         record("PREPARED")
-        # Recheck before the first write; no long command runs while files are
-        # partially installed. Timers retain their original activation dates.
+        # 첫 쓰기 전에 다시 확인한다. 파일이 일부만 설치된 상태에서는 오래 걸리는 명령을
+        # 실행하지 않는다. 타이머는 원래 활성화 시점을 유지한다.
         if timer_snapshots(run_command, monotonic) != before_timers:
             raise ValueError("종료 예약이 바뀌어 적용하지 않았습니다.")
         for relative, old in original.items():
@@ -294,7 +294,7 @@ def apply(payloads, *, root=Path("/"), run_command=run, monotonic=time.monotonic
             try:
                 for relative in reversed(written):
                     if relative == TIMER_DROPIN:
-                        continue  # Restoring OnActiveSec would postpone it again.
+                        continue  # OnActiveSec을 복원하면 시한이 다시 미뤄진다.
                     old = original[relative]
                     if old is None:
                         (root / relative).unlink(missing_ok=True)
@@ -321,7 +321,7 @@ def main():
     if os.geteuid() != 0:
         parser.error("sudo python3로 운영 VM 안에서 실행하세요.")
     os.umask(0o077)
-    # Catch an interrupted SSH session/TERM so partial writes can be rolled back.
+    # SSH 세션 중단과 TERM을 처리해 일부만 기록된 변경을 되돌릴 수 있게 한다.
     def interrupted(signum, frame):
         raise KeyboardInterrupt("종료 설정 적용이 중단됐습니다.")
     signal.signal(signal.SIGTERM, interrupted)

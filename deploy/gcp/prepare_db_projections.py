@@ -1,4 +1,4 @@
-"""Explicit off-hours projection preparation; no source edits or deletion."""
+"""장외 시간에 명시적으로 조회용 데이터 구조를 준비하며 원본을 수정하거나 삭제하지 않는다."""
 import argparse
 from contextlib import closing
 from dataclasses import replace
@@ -70,8 +70,8 @@ def prepare(repo, *, seconds=60, restart=False, now=None, clock=monotonic, bound
             cursor = saved if not restart and valid_cursor(saved, repo.namespace, signature) else {
                 'version': 1, 'namespace': repo.namespace, 'trigger_signature': signature,
                 'after': 0, 'phase': 'BACKFILL'}
-            # An explicit restart invalidates the prior proof/cursor before
-            # any pipeline work that could exhaust the budget or fail.
+            # 명시적으로 다시 시작하면 제한 시간을 소진하거나 실패할 수 있는
+            # 파이프라인 작업 전에 이전 증빙과 커서를 무효화한다.
             if restart or not valid_cursor(saved, repo.namespace, signature):
                 with repo.transaction():
                     if restart:
@@ -108,7 +108,7 @@ def prepare(repo, *, seconds=60, restart=False, now=None, clock=monotonic, bound
                 result.update(status='COMPLETE', reason='PROJECTIONS_READY')
     except Exception as exc:
         code = getattr(exc, 'code', None)
-        # Budget/lock timeouts are resumable only after all trading guards pass.
+        # 제한 시간 초과나 잠금 시간 초과 이후에는 모든 거래 보호 검사를 통과해야 재개할 수 있다.
         pending = phase in {'PIPELINE', 'LLM'} and code in {1205, 3024}
         result.update(status='PENDING' if pending else 'FAILED',
                       reason='QUERY_LIMIT' if pending else getattr(exc, 'reason', 'PREPARATION_FAILED'),

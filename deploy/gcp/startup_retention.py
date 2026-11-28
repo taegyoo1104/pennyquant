@@ -1,9 +1,9 @@
-"""Prepare a stopped Paper deployment for startup without trusting old reports.
+"""이전 보고서에 의존하지 않고 중지된 모의거래 배포의 시작을 준비한다.
 
-The caller holds the lifecycle lock and has made MySQL available.
-Only a live CLEAR/DISABLED probe skips maintenance. Every other result needs a
-verified backup and the existing protected deletion path before startup proceeds.
-This host-side helper intentionally uses only the Python standard library.
+호출자는 수명주기 잠금을 보유하며 MySQL을 사용 가능한 상태로 준비해 두어야 한다.
+실시간 검사 결과가 CLEAR/DISABLED인 경우에만 유지보수를 생략한다. 다른 모든 결과에서는
+시작을 진행하기 전에 검증된 백업과 기존의 보호된 삭제 절차가 필요하다.
+이 호스트 측 보조 프로그램은 의도적으로 Python 표준 라이브러리만 사용한다.
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ class CommandResult(NamedTuple):
 
 
 class PreparationError(Exception):
-    """A fixed, content-free reason that must prevent startup."""
+    """시작을 반드시 차단해야 하는 사유를 원문 없이 고정된 형식으로 나타낸다."""
 
 
 def utcnow():
@@ -58,8 +58,8 @@ def _kill_group(process):
 
 
 def _interrupt_group(process):
-    # An operator interrupt must give backup/retention shell traps time to
-    # remove temporary archives/one-off containers and record failure.
+    # 운영자가 중단해도 백업 및 보존 정책 셸 트랩이 임시 아카이브와 일회성 컨테이너를
+    # 제거하고 실패를 기록할 시간을 주어야 한다.
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -72,12 +72,12 @@ def _interrupt_group(process):
 
 
 def run_command(command, *, timeout, output_limit=65536, live=False):
-    """Drain output with a fixed memory bound and kill descendants on timeout.
+    """고정된 메모리 한도 안에서 출력을 읽고 시간 초과 시 하위 프로세스를 강제 종료한다.
 
-    Backup/retention also use GNU timeout so their shell traps get a grace period.
-    The host deadline is a final bound if that wrapper or Docker stops responding.
-    Probe output is bounded and never placed in the public summary. Existing
-    backup/cleanup commands may stream their stage progress to the caller.
+    백업 및 보존 정책 작업도 GNU timeout을 사용해 셸 트랩에 유예 시간을 준다.
+    해당 래퍼나 Docker가 응답하지 않으면 호스트 시한이 최종 제한으로 작동한다.
+    검사 출력은 범위를 제한하며 공개 요약에는 넣지 않는다. 기존
+    백업 및 정리 명령은 단계별 진행 상황을 호출자에게 실시간으로 전달할 수 있다.
     """
     process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL,
                                stdout=None if live else subprocess.PIPE,
@@ -116,7 +116,7 @@ def run_command(command, *, timeout, output_limit=65536, live=False):
 
 
 def probe():
-    """A failed/incomplete live read is UNKNOWN; never infer an empty backlog."""
+    """실시간 읽기가 실패하거나 불완전하면 UNKNOWN이며, 대기 작업이 없다고 추정하지 않는다."""
     container = 'sessionquant-startup-retention-' + str(uuid.uuid4())
     try:
         result = run_command(COMPOSE + [
@@ -144,8 +144,8 @@ def probe():
     except (OSError, subprocess.SubprocessError):
         return 'UNKNOWN', 'PROBE_ERROR'
     finally:
-        # Killing the Docker client alone leaves a compose one-off running.
-        # --rm also covers normal completion; this exact name covers timeout/exit.
+        # Docker 클라이언트만 강제 종료하면 compose의 일회성 컨테이너는 계속 실행된다.
+        # --rm은 정상 완료도 처리하며, 이 정확한 이름으로 시간 초과나 종료 시에도 정리한다.
         try:
             run_command(['docker', 'rm', '-f', container], timeout=10, output_limit=1024)
         except InterruptedError:
@@ -162,8 +162,8 @@ def read_receipt():
         return 'MISSING'
     if len(value) > 4096:
         raise PreparationError('BACKUP_STATUS_TOO_LARGE')
-    # Match shell $(cat ...) exactly, including malformed whitespace in an old
-    # receipt. Only the newly uploaded receipt may authorize deletion.
+    # 이전 확인 기록의 잘못된 공백까지 포함해 셸의 $(cat ...)과 정확히 일치시킨다.
+    # 새로 업로드한 확인 기록만 삭제를 허가할 수 있다.
     return value.decode('utf-8', errors='replace').rstrip('\n')
 
 
@@ -182,8 +182,8 @@ def receipt_time(receipt, now):
 
 
 def _atomic_write(path, content, *, owner, mode):
-    # Parent directories are provisioned by deployment. Health lives outside
-    # the sealed app snapshot, so a read-only CLEAR preserves that proof.
+    # 상위 디렉터리는 배포 과정에서 준비한다. 상태 정보는 봉인된 앱 스냅샷 밖에 두므로
+    # 읽기 전용 CLEAR 결과는 해당 증빙을 유지한다.
     descriptor, temporary = tempfile.mkstemp(prefix='.' + path.name + '.', dir=path.parent)
     try:
         with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
@@ -206,8 +206,8 @@ def persist(summary):
     except FileExistsError:
         pass
     else:
-        # The lifecycle scripts deliberately use umask 077. The app's read-only
-        # health mount still needs directory traversal after first provisioning.
+        # 수명주기 스크립트는 의도적으로 umask 077을 사용한다. 앱의 읽기 전용
+        # 상태 정보 마운트는 최초 준비 이후에도 디렉터리 탐색 권한이 필요하다.
         SUMMARY.parent.chmod(0o755)
     _atomic_write(SUMMARY, json.dumps(summary, sort_keys=True) + '\n', owner=1000, mode=0o644)
     fields = ' '.join(f'{key}={str(summary[key]).lower() if isinstance(summary[key], bool) else summary[key]}'
@@ -216,7 +216,7 @@ def persist(summary):
 
 
 def prepare(backup_before=None):
-    """Return (exit code, summary); this never starts the application itself."""
+    """(종료 코드, 요약)을 반환하며 앱 자체를 시작하지 않는다."""
     summary = {'version': 1, 'checked_at': '', 'before': 'UNKNOWN', 'after': 'UNKNOWN',
                'cleanup_attempted': False, 'backup_reused': False,
                'status': 'FAILED', 'reason': 'NOT_FINISHED'}
@@ -258,8 +258,8 @@ def prepare(backup_before=None):
                 if writable.returncode or writable.timed_out:
                     raise PreparationError('UNSEAL_FAILED')
 
-            # Preserve the real pre-backup receipt. retention.sh independently
-            # verifies that today's UPLOADED receipt changed before any deletion.
+            # 실제 백업 전 확인 기록을 유지한다. retention.sh는 삭제 전에 오늘의 UPLOADED
+            # 확인 기록이 변경되었는지 독립적으로 검증한다.
             summary['cleanup_attempted'] = True
             summary['after'] = 'UNKNOWN'
             print('백업 확인 완료. 같은 DB 연결·잠금을 유지하며 보호된 자료를 최대 10분 정리합니다.', flush=True)
@@ -291,8 +291,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     def interrupted(_signum, _frame):
-        # selectors catches InterruptedError to retry an interrupted syscall.
-        # Use a control-flow exception so an operator stop is not swallowed.
+        # selectors는 InterruptedError를 잡아 중단된 시스템 호출을 재시도한다.
+        # 운영자의 중단 요청이 무시되지 않도록 제어 흐름용 예외를 사용한다.
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, interrupted)

@@ -1,4 +1,4 @@
-"""A candle timeout must not consume the whole candidate quote opportunity."""
+"""캔들 요청의 시간 초과가 후보 시세 조회 기회를 모두 소진해서는 안 된다."""
 import asyncio
 from dataclasses import replace
 from datetime import timedelta
@@ -43,7 +43,7 @@ async def test_slow_candles_leave_time_for_candidate_quotes(tmp_path, monkeypatc
         async def candles(self, symbol, **kwargs):
             if symbol.startswith('T'):
                 self.calls.append(('candles', symbol))
-                # Model a genuinely timed-out request and its elapsed wall time.
+                # 실제로 시간 초과된 요청과 그에 따른 실제 경과 시간을 모델링한다.
                 elapsed.seconds += elapsed.timeout
                 raise TimeoutError
             return await super().candles(symbol, **kwargs)

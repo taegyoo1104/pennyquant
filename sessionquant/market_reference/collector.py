@@ -48,13 +48,13 @@ class MarketReferenceMonitor:
         jobs = [('prices','*',self.price_seconds)] if self.display_only else [('stocks','*',86400),('prices','*',self.price_seconds)]
         if self.stream_prices:jobs=[]
         for symbol in self.symbols:
-            # A failed optional request must not hide the daily comparison all day.
+            # 선택적 요청 실패로 일별 비교가 하루 종일 사라져서는 안 된다.
             from .daily import previous_close
             daily_interval = 300 if self.display_only and previous_close(self.store, symbol, now) is None else 86400
             jobs += [('daily',symbol,daily_interval)] if self.stream_prices or preopen else [('candle',symbol,self.candle_seconds),('daily',symbol,daily_interval)] if self.display_only else [
                 ('orderbook',symbol,60),('candle',symbol,self.candle_seconds),('daily',symbol,86400)]
-        # Refresh yesterday's close once in preopen and again at the open, not
-        # on every preopen cycle simply because the open is still in the future.
+        # 전일 종가는 개장 전에 한 번, 개장 시 다시 갱신한다. 아직 개장 전이라는
+        # 이유만으로 개장 전 주기마다 갱신하지 않는다.
         daily_boundary = bounds[0].astimezone(ZoneInfo('America/New_York')).replace(hour=0,minute=0) if preopen else bounds[0]
         due = [(stream,symbol,interval) for stream,symbol,interval in jobs
                if not schedules.get(stream+':'+symbol) or (now-utc(schedules[stream+':'+symbol])).total_seconds()>=interval

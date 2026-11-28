@@ -81,7 +81,7 @@ def test_timing_keeps_recovered_timeout_context_after_later_success(monkeypatch)
         'phase': 'PAYLOAD', 'code': 3024, 'count': 4, 'first_seq': 0, 'last_seq': 3,
         'query_limit_ms': 3000}
     assert table['read_batch'] == {'count': 2, 'first_seq': 2, 'last_seq': 3}
-    assert len(policy_ticks) == 3  # Timing does not consume the cleanup budget clock.
+    assert len(policy_ticks) == 3  # 시간 측정은 정리 작업 예산의 시계를 소모하지 않는다.
     _read_payload_page(repo, 'research_events', '1=1', [(42, None)], table, 90, policy_clock)
     assert table['timings']['PAYLOAD']['calls'] == 4
     assert table['timings']['PAYLOAD']['timeouts'] == 1

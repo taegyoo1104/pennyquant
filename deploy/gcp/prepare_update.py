@@ -1,4 +1,4 @@
-"""Allow only recognized recovery edits before deploying a reviewed main commit."""
+"""검토한 main 커밋을 배포하기 전에 식별된 복구 변경만 허용한다."""
 import argparse
 import base64
 import hashlib
@@ -20,7 +20,7 @@ def digest(data):return hashlib.sha256(data).hexdigest()
 
 
 def deployment_mode_only(repo, name, path, current):
-    """Older updaters chmod'ed every GCP shell script, including tracked 0644 files."""
+    """이전 업데이트 프로그램은 추적 중인 0644 파일을 포함해 모든 GCP 셸 스크립트에 chmod를 적용했다."""
     if Path(name).parent != Path('deploy/gcp') or Path(name).suffix != '.sh':
         return False
     if stat.S_IMODE(path.stat().st_mode) != 0o755:
@@ -78,17 +78,17 @@ def apply(repo,target,backup):
     checked=plan(repo,target)
     backup.mkdir(mode=0o700,parents=False,exist_ok=False)
     (backup/'manifest.json').write_text(json.dumps(checked,indent=2)+'\n')
-    # Copy every affected file before touching the checkout. No .env or DB paths.
+    # 체크아웃을 변경하기 전에 영향받는 모든 파일을 복사한다. .env와 DB 경로는 제외한다.
     for name,record in checked['files'].items():
         destination=backup/'files'/name;destination.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(repo/name,destination)
         if digest(destination.read_bytes())!=record['sha256']:raise ValueError('백업 파일 검증 실패')
-    # Revalidate after backup; reject files changed during preparation.
+    # 백업 후 다시 검증하며 준비 과정에서 변경된 파일은 거부한다.
     if plan(repo,target)!=checked:raise ValueError('준비 중 파일이 바뀌어 중단합니다.')
     for name,record in checked['files'].items():
-        if record['untracked']:(repo/name).unlink()  # Exact copy retained in private backup.
+        if record['untracked']:(repo/name).unlink()  # 원본 그대로의 사본을 비공개 백업에 보관한다.
         else:git(repo,'restore','--source=HEAD','--worktree','--',name)
-    # Detached deployment preserves all existing branch tips and pins the tested code.
+    # 분리된 HEAD로 배포해 모든 기존 브랜치 끝을 보존하고 검증한 코드에 고정한다.
     git(repo,'checkout','--detach','--no-overwrite-ignore',target)
     print('코드 갱신 완료. 이전 변경 백업: '+str(backup))
 

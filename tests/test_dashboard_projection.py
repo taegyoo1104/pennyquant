@@ -1,4 +1,4 @@
-"""Home refreshes transfer current holdings and bases, not lifetime recovery history."""
+"""홈 새로고침은 전체 기간의 복구 이력 대신 현재 보유 내역과 기준값을 전달한다."""
 from contextlib import closing
 from datetime import datetime, timezone
 import json
@@ -79,7 +79,7 @@ def test_projection_keeps_legacy_account_fallback_and_explicit_nulls(tmp_path, c
         projected = repo.load_dashboard_state()
         assert projected == state and projected['synthetic'] is False
         assert_projected_view(state, projected, now)
-        assert repo.load_state() == state  # Recovery storage remains unchanged.
+        assert repo.load_state() == state  # 복구 저장소는 그대로 유지된다.
 
 
 def test_home_render_and_controls_do_not_reread_recovery_state(tmp_path, monkeypatch):
@@ -118,7 +118,7 @@ def test_order_projection_keeps_conflicting_record_reason_and_skips_resolved_fil
             'reason':'manual_market_sell', 'unused':'x'*100_000}, fill['client_id'])
     data = load_database(path, page='대시보드', panel='live')
     assert data.connected and len(json.dumps(data.tables['orders'])) < 500
-    # Conflicting stored causes remain unknown instead of choosing one source.
+    # 저장된 원인이 충돌하면 한 출처를 선택하지 않고 미확인 상태로 유지한다.
     assert execution_reasons([fill], state=data.state, orders=data.tables['orders'])[0]['매도 이유'] == '기록 없음'
     with closing(Repository(path, backend='sqlite')) as repo:
         repo.import_record('executions', {**fill, 'reason':'session_exit'}, fill['id'])

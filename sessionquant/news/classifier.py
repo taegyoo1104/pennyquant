@@ -1,8 +1,8 @@
-"""Conservative, explainable English event rules; not investment advice.
+"""보수적이고 설명 가능한 영문 사건 판별 규칙. 투자 조언이 아니다.
 
-Rules inspect title and body together. Negative/dilution evidence overrides a
-positive phrase; ambiguous, speculative, and unverified claims cannot authorize
-an entry. SEC form names by themselves do not imply direction.
+제목과 본문을 함께 검사한다. 악재·희석 증거가 긍정 표현보다 우선하며,
+모호하거나 추측에 불과하거나 검증되지 않은 주장은 진입을 허용할 수 없다.
+SEC 서식 이름만으로 주가 방향을 판단하지 않는다.
 """
 from __future__ import annotations
 
@@ -41,9 +41,9 @@ def classify(event: NewsEvent) -> Classification:
         if _has(pattern, text):
             return Classification("negative", event_type, "악재 문구 발견", exclude=True)
 
-    # Check both word orders before matching catalysts: "not FDA approved"
-    # and "FDA approval was not granted" carry the same uncertainty. These
-    # broad local windows deliberately sacrifice recall in ambiguous articles.
+    # 호재를 판별하기 전에 두 어순을 모두 확인한다. "not FDA approved"와
+    # "FDA approval was not granted"는 같은 불확실성을 나타낸다. 이처럼
+    # 넓은 주변 범위 검사는 모호한 기사에서 의도적으로 재현율을 낮춘다.
     catalyst = r"(?:approv(?:al|ed|es?)|positive|successful|contract|partnership|endpoints?)"
     negation = r"(?:not|no|never|without|denied|reject(?:s|ed)?|fail(?:s|ed)(?: to)?)"
     if _has(rf"\b{negation}\b.{{0,65}}\b{catalyst}\b|\b{catalyst}\b.{{0,65}}\b{negation}\b", text):

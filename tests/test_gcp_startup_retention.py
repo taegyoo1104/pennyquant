@@ -1,4 +1,4 @@
-"""Host startup/update ordering and real handoff/lock boundaries without Docker."""
+"""Docker 없이 호스트 시작/업데이트 순서와 실제 인계/잠금 경계를 검증한다."""
 
 import json
 import os
@@ -57,7 +57,7 @@ def lifecycle(tmp_path):
             host_check = next(line for line in body.splitlines() if '/sys/class/dmi' in line)
             body = body.replace(host_check, ': # disposable host fixture')
         if name == 'startup_handoff.py':
-            # Preserve all identity/lock checks while allowing non-root test users.
+            # root가 아닌 테스트 사용자를 허용하면서 모든 식별 정보와 잠금 검사를 유지한다.
             body = body.replace('os.geteuid() != 0', 'False')
             body = body.replace('info.st_uid != 0', 'info.st_uid != os.geteuid()')
         (deploy/name).write_text(body)
@@ -281,8 +281,8 @@ def test_start_maintenance_excludes_concurrent_lifecycle_writers(lifecycle, cont
             assert rejected.returncode != 0
             assert '다른 시작·업데이트·마감 작업이 진행 중입니다.' in rejected.stderr
             during = calls.read_text().splitlines()[len(before):]
-            # Update may fetch/stage its reviewed code before taking the common
-            # lock, but none of these entry points may touch Docker or the DB.
+            # 업데이트는 공통 잠금을 획득하기 전에 검토된 코드를 가져와 준비할 수 있지만,
+            # 이 진입점들은 어느 것도 Docker나 DB에 접근해서는 안 된다.
             assert all(line.startswith(('git ', 'systemctl is-active --quiet ')) for line in during)
         finally:
             Path(env['RELEASE']).touch()

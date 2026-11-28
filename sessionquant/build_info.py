@@ -1,4 +1,4 @@
-"""Image-local build provenance; never infer running code from Git, DB or env."""
+"""이미지에 저장된 빌드 출처 정보. 실행 중인 코드를 Git·DB·환경변수로 추정하지 않는다."""
 from datetime import datetime, timezone
 import argparse
 import json
@@ -32,7 +32,7 @@ def _validated(value):
 
 
 def read_build_info(path=None):
-    """A missing/old/corrupt manifest is unknown, never the checkout's HEAD."""
+    """매니페스트가 없거나 오래되었거나 손상되었으면 미확인으로 처리하고, 작업 폴더의 HEAD로 대신하지 않는다."""
     try:
         with (Path(path) if path is not None else MANIFEST).open('rb') as stream:
             raw = stream.read(4097)
@@ -45,7 +45,7 @@ def read_build_info(path=None):
 
 
 def write_build_info(destination, *, project_file, source='unknown', revision='', now=None):
-    """Called while building the image, before installing its wheel/package."""
+    """이미지 빌드 중 휠·패키지를 설치하기 전에 호출한다."""
     project = tomllib.loads(Path(project_file).read_text(encoding='utf-8'))['project']
     if project.get('name') != 'sessionquant':
         raise ValueError('Expected SessionQuant project')

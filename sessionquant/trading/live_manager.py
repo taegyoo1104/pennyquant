@@ -1,9 +1,9 @@
-"""Async broker bridge for the synchronous strategy engine.
+"""동기 전략 엔진을 위한 비동기 브로커 연결 계층.
 
-Quotes create intents and local stop/target triggers, never simulated fills.
-Only broker-reported cumulative quantities/notionals are booked. The account is
-the explicitly allocated strategy ledger, NOT a claim about total broker equity.
-The runtime must await drain() and persist the engine after processing events.
+호가는 주문 의도와 로컬 손절·목표가 조건만 생성하며 모의 체결을 만들지 않는다.
+브로커가 보고한 누적 수량·거래 금액만 장부에 반영한다. 계좌는 명시적으로
+배정된 전략 장부이며 브로커 계좌의 전체 자산을 나타내지 않는다.
+런타임은 이벤트 처리 후 drain()을 기다리고 엔진을 영속 저장해야 한다.
 """
 from __future__ import annotations
 
@@ -43,11 +43,11 @@ class LiveOrderManager(PaperOrderManager):
             self._refresh_reservations()
             return True
         self.pending_cancels.add(client_id)
-        return True  # Requested, never represented as confirmed cancellation.
+        return True  # 취소 요청 상태이며 취소 확정으로 표시하지 않는다.
 
     def halt(self, reason: str) -> None:
-        # Parent halt emits alerts, but its paper cancellation must never change a
-        # live order to CANCELLED before the broker confirms it.
+        # 상위 중단 처리는 경보를 보내지만, 모의 취소 처리로 실제 주문 상태를
+        # 브로커 확인 전에 CANCELLED로 변경해서는 안 된다.
         statuses = {cid: order.status for cid, order in self.orders.items()
                     if cid in self.broker.orders and order.status in KNOWN_ACTIVE}
         super().halt(reason)
@@ -61,7 +61,7 @@ class LiveOrderManager(PaperOrderManager):
         previous_day = self._day
         sent = {cid: order.status for cid, order in self.orders.items()
                 if cid in self.broker.orders and order.status in KNOWN_ACTIVE}
-        super().roll_day(now)  # Shared trading-calendar/loss-latch reset rules.
+        super().roll_day(now)  # 거래소 달력·손실 차단 상태 초기화의 공통 규칙.
         if previous_day is not None and previous_day != self._day:
             for cid, status in sent.items():
                 self.orders[cid].status = status
@@ -157,8 +157,8 @@ class LiveOrderManager(PaperOrderManager):
                     if delta_price <= 0:
                         self.halt("broker_fill_mismatch")
                         continue
-                    # timestamp is the broker update observation when filledAt is
-                    # absent; this never fabricates a historical quote/entry signal.
+                    # filledAt이 없으면 timestamp는 브로커 갱신을 관측한 시각이다.
+                    # 과거 호가나 진입 신호를 임의로 만들지 않는다.
                     at = utc(item["filled_at"]) if item.get("filled_at") else datetime.now(timezone.utc)
                     delta_fee = max(0.0, total_fee - prior_fee)
                     self._book(order, Fill(f"{cid}-broker-{total_qty}", cid, order.symbol,
@@ -207,15 +207,15 @@ class LiveOrderManager(PaperOrderManager):
             return await self._synchronize()
 
     async def drain(self) -> bool:
-        """Reconcile, request cancellations, then dispatch risk-approved intents."""
+        """대사와 취소 요청을 수행한 뒤 위험 검사를 통과한 주문 의도를 전송한다."""
         async with self._bridge_lock:
             now = datetime.now(timezone.utc)
             fresh_reconciliation = (self._allocation_verified and self.broker.reconciled
                 and not self.broker.halt_reasons and self.broker.reconciled_at is not None
                 and (now - self.broker.reconciled_at).total_seconds() <= self.broker.reconciliation_ttl_seconds)
-            # Every accepted write invalidates this state. Reuse a still-current
-            # read-only reconciliation rather than aging quotes with redundant
-            # account requests immediately before each order.
+            # 승인된 쓰기마다 이 상태는 무효화된다. 주문 직전마다 중복 계좌 요청으로
+            # 호가가 오래되지 않도록 아직 유효한 읽기 전용
+            # 대사 결과를 재사용한다.
             ready = True if fresh_reconciliation else await self._synchronize()
             for cid in sorted(self.pending_cancels):
                 item = self.broker.orders.get(cid)
@@ -236,8 +236,8 @@ class LiveOrderManager(PaperOrderManager):
                 if order.side == "buy" and self.halt_reasons:
                     self.cancel(cid, now)
                     continue
-                # Confirm the entry remainder cancellation before an exit; later
-                # partial fills can otherwise reopen exposure after a sell.
+                # 청산 전에 미체결 진입 잔량의 취소를 확인한다. 그렇지 않으면 이후
+                # 부분 체결로 매도 후 위험 노출이 다시 생길 수 있다.
                 if order.side == "sell" and any(
                     i["request"]["symbol"] == order.symbol and i["request"]["side"] == "BUY"
                     and i["status"] in ACTIVE for i in self.broker.orders.values()
@@ -257,7 +257,7 @@ class LiveOrderManager(PaperOrderManager):
                         order.status = OrderStatus.REJECTED
                         self.last_rejection = "broker_preflight_rejected"
                 self._refresh_reservations()
-                # Every accepted write invalidates account reconciliation.
+                # 승인된 쓰기마다 계좌 대사 결과가 무효화된다.
                 if not self.broker.reconciled:
                     break
             return self.broker.reconciled

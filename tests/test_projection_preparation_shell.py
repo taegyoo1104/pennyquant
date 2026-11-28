@@ -30,7 +30,7 @@ def test_projection_wrapper_reports_failures_and_blocks_uncertain_workers(tmp_pa
         content = (DEPLOY / name).read_text()
         for old, new in replacements.items():
             content = content.replace(old, new)
-        # This isolated command-boundary test runs on non-root CI workers.
+        # 이 격리된 명령 경계 테스트는 root가 아닌 CI 작업자에서 실행한다.
         content = content.replace('$EUID == 0 && ', '')
         (scripts / name).write_text(content)
     (binaries / 'hostname').write_text('#!/bin/sh\necho sessionquant-paper\n')

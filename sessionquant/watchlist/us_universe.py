@@ -1,4 +1,4 @@
-"""Daily, complete-exchange universe from Toss's documented read-only catalog."""
+"""문서에 명시된 토스 읽기 전용 목록으로 구성하는, 모든 거래소를 포함한 일별 유니버스이다."""
 from datetime import datetime, timedelta, timezone
 
 from ..market.bars import session_bounds
@@ -13,7 +13,7 @@ STATE = 'toss_us_universe_collection_v1'
 
 
 def selection_session(now):
-    """Use the exchange's trading date, including DST/early closes; no holiday selection."""
+    """서머타임·조기 폐장을 반영한 거래소 거래일을 사용하며 휴장일에는 선정하지 않는다."""
     bounds = session_bounds(utc(now))
     return bounds if bounds and utc(now) < bounds[1] else None
 
@@ -58,7 +58,7 @@ def catalog_page(rows):
 
 
 class TossUSUniverse:
-    """Use the collector's existing token and request budget; commit all exchanges together."""
+    """수집기의 기존 토큰과 요청 예산을 사용하며 모든 거래소 결과를 함께 확정한다."""
     def __init__(self, repo, universe, *, clock=None):
         self.repo, self.universe = repo, universe
         self.clock = clock or (lambda: datetime.now(timezone.utc))
@@ -90,7 +90,7 @@ class TossUSUniverse:
             rows = await read('stocks_all', market)
             if rows is None:
                 break
-            catalog_page(rows)  # Do not cache malformed pages and repeatedly fail on the same bytes.
+            catalog_page(rows)  # 잘못된 페이지를 캐시하여 같은 데이터에서 반복 실패하지 않도록 한다.
             self.state['pages'][market] = {'stocks': rows, 'received_at': utc(self.clock()).isoformat()}
             self.repo.set_control(STATE, self.state)
         finished = utc(self.clock())
@@ -104,7 +104,7 @@ class TossUSUniverse:
             self.state.update(pages={}, complete=False)
             self.repo.set_control(STATE, self.state)
             raise
-        # Rehydrate a missing local cache after restart with the original known time.
+        # 재시작 후 사라진 로컬 캐시를 원래의 알려진 시각으로 복원한다.
         known = utc(self.state.get('completed_at') or finished)
         if (not utc(self.state['started_at']) <= known <= finished
                 or any(not utc(self.state['started_at']) <= utc(p['received_at']) <= known for p in self.state['pages'].values())):

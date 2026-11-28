@@ -1,4 +1,4 @@
-"""Receipt-ordered file replay/tailing with one engine writer per SQLite file."""
+"""SQLite 파일마다 엔진 작성자를 하나로 제한하고 수신 순서로 파일을 재생·추적한다."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -51,7 +51,7 @@ def replay(input_path: Path, db_path: Path, settings: Settings, strategy: str, *
             previous = engine.last_time
             for index, event in enumerate(events[cursor:], cursor):
                 if speed > 0 and previous:
-                    # Interruptible short sleeps retain Ctrl+C responsiveness.
+                    # 중단 가능한 짧은 대기로 Ctrl+C에 대한 응답성을 유지한다.
                     deadline = time.monotonic() + min((event.available_at - previous).total_seconds() / speed, 5)
                     while time.monotonic() < deadline:
                         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
@@ -69,11 +69,10 @@ def replay(input_path: Path, db_path: Path, settings: Settings, strategy: str, *
 
 
 def follow(input_path: Path, db_path: Path, settings: Settings, strategy: str) -> None:
-    """Tail a producer-written normalized JSONL file. Offset saved with each state.
+    """생산자가 기록한 표준 JSONL 파일을 추적하며 상태마다 읽기 위치를 저장한다.
 
-    Receipt timestamps are retained. A producer must supply complete snapshots,
-    reliable event/receipt times, and independent relative volume/eligibility.
-    """
+    수신 시각을 보존한다. 생산자는 완전한 스냅샷, 신뢰할 수 있는 이벤트·수신 시각,
+    독립적인 상대 거래량·매매 적격성 정보를 제공해야 한다."""
     with engine_lease(db_path):
         repo = Repository(db_path)
         try:
@@ -117,7 +116,7 @@ def follow(input_path: Path, db_path: Path, settings: Settings, strategy: str) -
                     if not line.endswith(b"\n"):
                         source.seek(start)
                         time.sleep(0.2)
-                        # Manual pause takes effect even between market events.
+                        # 시장 이벤트 사이에도 수동 일시 중지를 적용한다.
                         paused = repo.get_control("manual_halt", False)
                         if paused != ("manual" in engine.manager.halt_reasons):
                             if paused: engine.manager.halt("manual")

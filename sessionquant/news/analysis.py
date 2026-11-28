@@ -1,4 +1,4 @@
-"""Bounded, evidence-checked LLM extraction; the model never places orders."""
+"""범위를 제한하고 증거를 검증하는 LLM 추출. 모델은 주문을 실행하지 않는다."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace, field
@@ -38,7 +38,7 @@ def _text(value: str) -> str:
 
 
 def event_digest(event: NewsEvent, ticker: str) -> str:
-    """Bind an approval to original content, without freshening a repeated receipt."""
+    """반복 수신 시각을 갱신하지 않고 승인 내용을 원문에 연결한다."""
     return sha256(json.dumps({
         "id": event.id, "ticker": ticker, "symbols": event.symbols, "title": event.title,
         "body": event.body, "source": event.source, "url": event.url,
@@ -101,10 +101,10 @@ class NewsAnalysis:
     def to_dict(self) -> dict:
         result = jsonable(asdict(self))
         result["news_id"] = self.news_id
-        # A retry/refresh is not a new logical analysis just because its clock or
-        # token counters changed. Keep original availability in the payload, but
-        # deduplicate identical facts/errors; actual recovery or revised facts
-        # still receive their own durable record.
+        # 재시도·새로고침에서 시각이나 토큰 집계만 달라졌다면
+        # 새로운 논리적 분석이 아니다. 페이로드의 원래 사용 가능 시각을 유지하되
+        # 동일 사실·오류는 중복 제거한다. 실제 복구나 수정된 사실에는
+        # 별도의 영속 기록을 남긴다.
         identity = {name: result[name] for name in (
             "news_id", "ticker", "model", "prompt_version", "sentiment", "events", "confidence",
             "requires_verification", "missing_information", "reason", "primary_verified", "entry_eligible",
@@ -204,8 +204,8 @@ class NewsAnalyzer:
         rules = classify(event)
         rule_hazard = rules.sentiment == "negative" or rules.dilution_risk
         if rule_hazard and not self.api_key:
-            # Keywords can include negated/planned events and filing boilerplate.
-            # They may block new exposure, but never prove a forced liquidation.
+            # 키워드에는 부정·예정된 사건이나 공시의 상투 문구가 포함될 수 있다.
+            # 신규 위험 노출을 차단할 수는 있지만 강제 청산의 근거가 되지는 않는다.
             return replace(baseline, sentiment="NEGATIVE",
                            dilution_risk=rules.dilution_risk, reason=rules.reason + "; 사건 확정성 검증 필요",
                            requires_verification=True, model="rules-v2")
@@ -259,8 +259,8 @@ class NewsAnalyzer:
             spans=tuple(evidence_span(prepared,item.evidence,item.status) for item in result.events)
             result=replace(result,evidence_source_spans=spans)
             if rule_hazard:
-                # Preserve conservative entry blocking, while only the validated
-                # extracted events can qualify a subsequent protective sell.
+                # 보수적인 진입 차단을 유지하되 검증된 추출 사건만
+                # 이후 보호 목적 매도의 근거가 될 수 있다.
                 result = replace(result, sentiment="NEGATIVE", entry_eligible=False,
                                  dilution_risk=result.dilution_risk or rules.dilution_risk)
             token_counts = (usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))

@@ -1,4 +1,4 @@
-"""Read-only, opt-in stage-1 probe. Never starts the engine or writes a DB."""
+"""명시적으로 선택하는 1단계 읽기 전용 점검. 엔진을 시작하거나 DB에 쓰지 않는다."""
 import argparse
 import asyncio
 import json

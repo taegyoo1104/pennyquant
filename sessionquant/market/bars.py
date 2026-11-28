@@ -30,7 +30,7 @@ def session_bounds(now: datetime) -> tuple[datetime, datetime] | None:
 
 @lru_cache(maxsize=512)
 def _day_bounds(day, cal):
-    # Calendar identity is part of the key; lookup failures are never cached.
+    # 거래 일정의 식별 정보도 키에 포함하며 조회 실패는 캐시하지 않는다.
     if not cal.is_session(str(day)):
         return None
     return cal.session_open(str(day)).to_pydatetime(), cal.session_close(str(day)).to_pydatetime()
@@ -66,7 +66,7 @@ def aggregate_bars(bars: list[Bar], minutes: int, now: datetime, *, symbol: str 
 
 
 def _aggregate_available(available, minutes, now, bounds):
-    """Only accepts minutes already checked for receipt time and conflicts."""
+    """수신 시각과 충돌 여부를 이미 검사한 분봉만 허용한다."""
     opened, closed = bounds
     lookup = {bar.timestamp: bar for bar in available}
     result = []

@@ -108,7 +108,7 @@ async def test_simple_source_keeps_held_priority_and_stops_history_at_session_op
         manager.state['history_progress']={'T001':{'started':True,'cursor':(opened-timedelta(minutes=1)).isoformat(),'done':False}}
         class Client(Market):
             async def candles(self,symbol,**kwargs):
-                assert 'before' not in kwargs  # Must not page into earlier sessions.
+                assert 'before' not in kwargs  # 이전 세션으로 넘어가며 페이지를 조회하면 안 된다.
                 rows,_=await super().candles(symbol,**kwargs)
                 old=replace(rows[0],timestamp=opened-timedelta(minutes=1))
                 return [old,*rows],None
@@ -230,7 +230,7 @@ def test_lab_dashboard_displays_intent_and_news_provenance(tmp_path, monkeypatch
     monkeypatch.setenv('PQ_DB_BACKEND','sqlite')
     app=AppTest.from_file(str(Path('sessionquant/dashboard/session_app.py').resolve()),default_timeout=30).run()
     assert not app.exception
-    # Home is a concise view; decision provenance remains reachable in Market.
+    # 홈은 간결한 화면이며 결정의 출처는 시장 화면에서 계속 확인할 수 있다.
     assert not any('주문 상세 기록' in e.label for e in app.expander)
     assert any('집중 감시' in element.value for element in app.markdown)
     app.radio(key='dashboard_page').set_value('시장·종목').run()

@@ -1,7 +1,7 @@
-"""Integration of candidate discovery, verified facts, strategies and execution.
+"""후보 탐색, 검증된 사실, 전략과 실행의 통합을 검증한다.
 
-All issuer stories, prices and broker responses in this file are test fixtures.
-No service credentials or real orders are used.
+이 파일의 모든 발행사 기사, 가격, 브로커 응답은 테스트 픽스처다.
+서비스 인증정보나 실제 주문은 사용하지 않는다.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ EVIDENCE = "executed a binding supply agreement valued at $12 million"
 
 
 def issuer_event(symbol: str, *, source_kind="rss") -> NewsEvent:
-    """Delayed primary disclosure is not mislabeled real-time news."""
+    """지연된 1차 공시를 실시간 뉴스로 잘못 표시하지 않는다."""
     return NewsEvent(
         f"{source_kind}:fixture-{symbol}", (symbol,), "Issuer confirms a new supply agreement",
         START - timedelta(minutes=12), START - timedelta(minutes=3),

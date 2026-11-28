@@ -1,4 +1,4 @@
-"""Slow collection diagnostics must not leak SQL or promote stale RVOL."""
+"""느린 수집 진단은 SQL을 노출하거나 오래된 RVOL을 유효한 값으로 취급해서는 안 된다."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from threading import RLock

@@ -1,4 +1,4 @@
-"""Bounded cross-session snapshots for anonymous visitors; never cache commands."""
+"""익명 방문자에게 세션 간 공유하는 제한된 범위의 스냅숏이며 명령은 캐시하지 않는다."""
 import streamlit as st
 
 

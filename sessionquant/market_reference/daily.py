@@ -1,4 +1,4 @@
-"""Daily candle dates are labels; their close is usable only after session end."""
+"""일봉 날짜는 표지일 뿐이며 종가는 해당 장이 종료된 후에만 사용할 수 있다."""
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
@@ -9,7 +9,7 @@ NY = ZoneInfo('America/New_York')
 
 
 def completed(row):
-    """Also works on persisted observations written before finality was recorded."""
+    """확정 여부 기록 기능이 도입되기 전에 영속 저장된 관측값에도 적용한다."""
     try:
         at, received, available = (utc(row[key]) for key in ('event_at', 'received_at', 'available_at'))
         bounds = session_bounds(at)

@@ -1,4 +1,4 @@
-"""Optional measurements distinguish query failures from exhausted maintenance budgets."""
+"""선택적 측정은 쿼리 실패와 유지보수 예산 소진을 구분한다."""
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import json

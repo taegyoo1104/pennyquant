@@ -1,4 +1,4 @@
-"""Readable saved reasons, without inferring readiness or changing a trading gate."""
+"""준비 상태를 추정하거나 매매 허용 조건을 바꾸지 않고 저장된 사유를 읽기 쉽게 표시한다."""
 import re
 
 from .labels import LABELS
@@ -28,7 +28,7 @@ _RISK = {
 
 
 def safe_reason_code(value):
-    """Only a short identifier may appear in diagnostic detail, never an error body."""
+    """진단 세부정보에는 짧은 식별자만 표시할 수 있으며 오류 본문은 표시하지 않는다."""
     if not isinstance(value, str):
         return None
     value = value.strip()
@@ -46,7 +46,7 @@ def _values(codes):
 
 
 def is_reason_list(value):
-    """Recognize code-only cells; leave prose/evidence translation to its caller."""
+    """코드만 있는 셀을 식별하며 문장·근거의 번역은 호출자에게 맡긴다."""
     return isinstance(value, (str, list, tuple)) and all(safe_reason_code(v) for v in _values(value))
 
 
@@ -76,10 +76,10 @@ def _category(code):
 
 
 def blocker_details(codes):
-    """Return unique Korean reasons plus safe codes for an optional detail table.
+    """중복 없는 한국어 사유와 선택적 상세 표에 사용할 안전한 코드를 반환한다.
 
-    Unknown identifiers remain distinct in detail. Neither an unknown code nor
-    an old saved reason is evidence that the engine is currently disconnected.
+    알 수 없는 식별자도 상세정보에서 서로 구분한다. 알 수 없는 코드나
+    오래전에 저장된 사유는 엔진의 현재 연결이 끊겼다는 근거가 아니다.
     """
     rows, seen = [], set()
     for original in _values(codes):
@@ -102,7 +102,7 @@ def blocker_details(codes):
 
 
 def blocker_summary(codes, *, limit=None, empty='없음'):
-    """Compact display text; full safe codes are available only in blocker_details."""
+    """표시 문구는 간결하게 하며 안전한 전체 코드는 blocker_details에만 제공한다."""
     if limit is not None and (type(limit) is not int or limit < 1):
         raise ValueError('표시할 사유 수는 양의 정수여야 합니다.')
     rows = blocker_details(codes)
@@ -118,7 +118,7 @@ def blocker_summary(codes, *, limit=None, empty='없음'):
 
 
 def llm_status_label(value):
-    """Label the saved analysis signal, without claiming a request was attempted."""
+    """요청을 시도했다고 주장하지 않고 저장된 분석 신호에 레이블을 붙인다."""
     labels = {'UNKNOWN': '확인된 분석 없음', 'VERIFIED': '분석 확인',
         'PENDING': '분석 대기', 'REQUESTED': '분석 응답 대기',
         'OUTCOME_UNKNOWN': '분석 요청 결과 미확인', 'NONE': '분석 기록 없음',

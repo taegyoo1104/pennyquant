@@ -1,4 +1,4 @@
-"""Opt-in regressions for the transactional research retention projection."""
+"""트랜잭션을 사용하는 연구 보존 프로젝션의 회귀를 명시적 활성화로 검증한다."""
 from dataclasses import replace
 from datetime import datetime, timezone
 import json
@@ -231,6 +231,6 @@ def test_optional_observations_reuse_valid_metadata_and_fallback_only_for_missin
     assert obs['eligible_rows_min'] == 2 and obs['backlog_exact']
     assert obs['generation']['rows_min'] == 4 and obs['generation']['exact']
     assert obs['metadata_hits'] == (2 if mixed else 8)
-    assert report['observability']['observation_scanned'] == 17  # endpoint + both key/row samples
+    assert report['observability']['observation_scanned'] == 17  # 끝점 + 키 및 행 표본
     assert set(fallback_keys) == ({ids[x] for x in ('missing', 'stale', 'wrong-namespace')} if mixed else set())
-    assert len(fallback_keys) == (6 if mixed else 0)  # backlog and generation both use only missing keys
+    assert len(fallback_keys) == (6 if mixed else 0)  # 미처리 목록과 생성 작업 모두 누락된 키만 사용한다.

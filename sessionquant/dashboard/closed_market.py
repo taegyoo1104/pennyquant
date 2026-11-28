@@ -1,4 +1,4 @@
-"""Off-hours presentation of saved records, separate from live trading inputs."""
+"""실시간 매매 입력과 구분하여 장외 시간에 저장된 기록을 표시한다."""
 from ..market.close_display import completed_session, day_key, NY
 from ..models import utc
 from .home_cards import _positive, _observed_price
@@ -43,7 +43,7 @@ def closed_focus_cards(snapshot, state, quotes, now):
         if not symbol or symbol in seen:
             continue
         seen.add(symbol)
-        # Freeze valuation at the regular-session close. Never use after-hours quotes.
+        # 평가액을 정규장 종가 기준으로 고정한다. 시간외 호가는 사용하지 않는다.
         old = dict(row)
         try:
             at = utc(old.get('last_price_at'))

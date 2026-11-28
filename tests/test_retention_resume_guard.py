@@ -1,4 +1,4 @@
-"""Resume only the same stopped Paper deployment backed up recently."""
+"""최근에 백업한 동일한 중지 상태의 Paper 배포만 재개한다."""
 from datetime import datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path

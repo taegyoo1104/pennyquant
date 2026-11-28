@@ -1,9 +1,8 @@
-"""Market-first runner: observe candidates, analyze primary evidence, then trade.
+"""시장 우선 실행기. 후보 관측, 1차 근거 분석, 매매 순서로 진행한다.
 
-The orchestration never upgrades Toss's incomplete market observations into a
-verified scanner snapshot. Complete external market events can be supplied by
-an independently verified producer through the normalized JSONL interface.
-"""
+토스의 불완전한 시장 관측을 검증된 탐색 스냅샷으로 간주하지 않는다.
+독립적으로 검증된 생산자가 표준 JSONL 인터페이스를 통해
+완전한 외부 시장 이벤트를 제공할 수 있다."""
 from __future__ import annotations
 
 import asyncio
@@ -43,7 +42,7 @@ def _safe_error(exc: Exception, stage: str) -> dict:
 
 
 class EventTail:
-    """Consume complete lines only, reject replaced/truncated consumed history."""
+    """완성된 줄만 읽고 이미 읽은 이력이 교체되거나 잘렸으면 거부한다."""
     def __init__(self, path: Path, state: dict | None = None):
         self.path = Path(path)
         self.offset = int((state or {}).get("offset", 0))
@@ -74,7 +73,7 @@ class EventTail:
                 if len(line) > 1024 * 1024:
                     raise DataQualityError("Normalized event exceeds the one-megabyte line limit")
                 if not line.endswith(b"\n"):
-                    break  # The producer has not finished this record yet.
+                    break  # 생산자가 아직 이 기록의 작성을 마치지 않았다.
                 if line.strip():
                     try:
                         event = parse_event(json.loads(line.decode("utf-8")))
@@ -135,12 +134,11 @@ async def run_system(config: PipelineConfig, repository: Repository, *, engine=N
                      market=None, news_service=None, max_cycles: int | None = None,
                      clock: Callable[[], datetime] = now_utc,
                      sleep: Callable[[float], Awaitable] = asyncio.sleep) -> dict:
-    """Run with caller-owned DB lock/engine; injected providers remain caller-owned.
+    """호출자가 관리하는 DB 잠금·엔진으로 실행하며 주입된 공급자도 호출자가 관리한다.
 
-    LLM/network news work runs as a separate task so outstanding analysis cannot
-    suspend market polling or held-position management. The caller must provide
-    a live-enabled engine to request a live run; this function never enables one.
-    """
+    LLM·뉴스 네트워크 작업을 별도 작업으로 실행해 미완료 분석이
+    시장 조회나 보유 종목 관리를 멈추지 않게 한다. 실거래 실행은 호출자가
+    실거래를 활성화한 엔진을 제공해야 하며 이 함수는 실거래를 활성화하지 않는다."""
     if max_cycles is not None and (isinstance(max_cycles, bool) or not isinstance(max_cycles, int) or max_cycles < 1):
         raise ValueError("max_cycles must be a positive integer or None")
     if repository.get_control("runtime_kind") not in (None, "market_pipeline"):
@@ -177,7 +175,7 @@ async def run_system(config: PipelineConfig, repository: Repository, *, engine=N
     tail = EventTail(config.input_event_path, repository.get_control("pipeline_feed_cursor")) if config.input_event_path else None
     candidates: dict[str, Candidate] = {}
     analyses: dict[str, dict] = {}
-    # Preserve display/entry context on restart; engine restores its own registry.
+    # 재시작 시 화면·진입 문맥을 보존한다. 엔진은 자체 등록 정보를 복구한다.
     for row in repository.all("news_analysis"):
         if row.get("ticker"):
             analyses[row["ticker"]] = row
@@ -209,8 +207,8 @@ async def run_system(config: PipelineConfig, repository: Repository, *, engine=N
                 repository.record("news_analysis", row)
                 if row.get("ticker"):
                     old = analyses.get(row["ticker"])
-                    # Supplemental Alpaca context must not replace an eligible
-                    # primary result on the candidate readiness screen.
+                    # 보조 Alpaca 문맥은 후보 준비 상태 화면에서 유효한
+                    # 1차 근거 결과를 대체하지 않는다.
                     is_risk = row.get("sentiment") in {"NEGATIVE", "MIXED"} or row.get("dilution_risk")
                     if not old or is_risk or row.get("entry_eligible") or not old.get("entry_eligible"):
                         analyses[row["ticker"]] = row
@@ -228,8 +226,8 @@ async def run_system(config: PipelineConfig, repository: Repository, *, engine=N
 
     def drain_news():
         nonlocal news_task
-        # The service updates this mapping after each completed article. A
-        # negative result must not wait behind the remaining candidates' LLMs.
+        # 서비스는 기사 분석을 마칠 때마다 이 매핑을 갱신한다.
+        # 부정적 결과의 반영을 나머지 후보의 LLM 처리 뒤로 미루지 않는다.
         incremental = getattr(news_service, "analyses", {})
         if isinstance(incremental, dict):
             ingest_analyses(list(incremental.values()))
@@ -263,8 +261,8 @@ async def run_system(config: PipelineConfig, repository: Repository, *, engine=N
             if callable(getattr(engine, "apply_runtime_controls", None)):
                 engine.apply_runtime_controls(now)
             drain_news()
-            # Verified producers are authoritative; never mix their market feed
-            # with incomplete Toss observations for trading/fill decisions.
+            # 검증된 생산자의 시세를 기준으로 사용한다. 매매·체결 판단에
+            # 불완전한 토스 관측을 섞지 않는다.
             if tail is not None:
                 with repository.transaction():
                     for event in tail.read():
@@ -352,8 +350,8 @@ async def run_system(config: PipelineConfig, repository: Repository, *, engine=N
                     if symbols:
                         news_task = asyncio.create_task(news_service.refresh(symbols, now=utc(clock())))
                     next_news = now + timedelta(seconds=config.news_refresh_seconds)
-            # Give a ready/injected news service an opportunity to finish without
-            # waiting for real LLM work or interrupting position management.
+            # 준비되었거나 주입된 뉴스 서비스가 완료될 기회를 주되
+            # 실제 LLM 작업을 기다리거나 보유 종목 관리를 중단하지 않는다.
             await asyncio.sleep(0)
             drain_news()
             if callable(getattr(engine, "apply_runtime_controls", None)):

@@ -1,4 +1,4 @@
-"""Read one small host report; no SQL, API requests or filesystem scans."""
+"""작은 호스트 보고서 하나만 읽으며 SQL·API 요청·파일시스템 탐색을 수행하지 않는다."""
 from datetime import datetime, timezone
 import json
 from pathlib import Path

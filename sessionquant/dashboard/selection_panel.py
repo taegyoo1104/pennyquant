@@ -15,7 +15,7 @@ def selection_view(frame,now=None):
 
 
 def entry_rows(view):
-    """Show why each saved candidate stopped, without turning old approval into a live state."""
+    """과거 승인을 현재 유효한 상태로 바꾸지 않고 저장된 각 후보가 중단된 이유를 보여 준다."""
     from .session_app import timestamp
     from .status_labels import blocker_summary, llm_status_label
     statuses={'BLOCKED':'입력·시장 조건 미충족','SIGNAL':'전략 신호 있음','WAITING':'전략 조건 대기'}
@@ -83,7 +83,7 @@ def render_selection(frame):
                 codes.append(row['allocation_reason'])
             for reason in blocker_details(codes):
                 detail = {'종목': row.get('symbol'), '구분': reason['category'], '대기 이유': reason['label']}
-                # Internal identifiers belong only in explicitly enabled diagnostics.
+                # 내부 식별자는 명시적으로 활성화한 진단에만 표시한다.
                 if st.session_state.get('dashboard_raw_data', False):
                     detail['사유 코드'] = reason['code']
                 reasons.append(detail)

@@ -149,8 +149,8 @@ def test_strategy_recent_volume_diagnostic_does_not_call_it_historical_rvol_fail
 
 
 def test_regime_and_pullback_accept_sequential_current_quotes_without_etf_history():
-    # Live reads arrive sequentially. They need freshness, not identical timestamps
-    # or 20 days of ETF history (only the stock RVOL needs that history).
+    # 실시간 조회 결과는 순차적으로 도착한다. 최신성이 필요하며 동일한 시각이나
+    # ETF의 20일 이력이 필요한 것은 아니다. 해당 이력은 주식 RVOL에만 필요하다.
     current = engine('pullback')
     for offset, symbol in enumerate(('SPY', 'QQQ', 'AAPL'), start=1):
         current.quotes[symbol] = replace(current.quotes[symbol],

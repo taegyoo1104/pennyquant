@@ -73,7 +73,7 @@ AND payload->>'$.network_attempted'='true'
 AND (NULLIF(payload->>'$.article_id','') IS NULL OR payload->>'$.article_id'='null'
      OR NULLIF(payload->>'$.content_hash','') IS NULL OR payload->>'$.content_hash'='null');
 
--- 기록된 원문 보강 후보의 버전별 funnel. 전체 GDELT 검색 결과 수와는 다르다.
+-- 기록된 원문 보강 후보의 버전별 전환 단계. 전체 GDELT 검색 결과 수와는 다르다.
 -- 서로 다른 원문 버전은 별개 표본이며 캐시/재시도 호출은 표본 수를 늘리지 않는다.
 WITH enriched AS (
  SELECT payload->>'$.article_id' AS article_id,

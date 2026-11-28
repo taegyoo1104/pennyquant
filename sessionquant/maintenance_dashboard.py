@@ -1,4 +1,4 @@
-"""Maintenance progress UI: no DB connection, provider keys or write actions."""
+"""유지보수 진행 화면. DB 연결·공급자 키·쓰기 작업을 사용하지 않는다."""
 import json
 from pathlib import Path
 import sys

@@ -1,4 +1,4 @@
-"""Documented Toss full-replace subscriptions; caller owns reconnect reconciliation."""
+"""문서에 명시된 토스 전체 교체 방식 구독이며 재연결 시 대조·정리는 호출자가 담당한다."""
 from __future__ import annotations
 
 import asyncio
@@ -44,10 +44,10 @@ class TossWebSocket:
     async def stream(self, symbols: list[str], *, include_orders: bool = False,
                      trades: bool = True, orderbook: bool = True, max_candidates: int = 20,
                      ack_timeout: float = 15, idle_timeout: float = 90, on_disconnect=None) -> AsyncIterator[dict]:
-        """One connection. Fail closed on errors/partial subscriptions; no silent reconnect.
+        """연결은 하나이다. 오류나 부분 구독 발생 시 허용을 차단하며 자동으로 재연결하지 않는다.
 
-        Consumer must halt entries on exception, REST-reconcile orders/holdings,
-        then open a new stream and receive a successful ack before resuming.
+        소비자는 예외 발생 시 진입을 중단하고 REST로 주문·보유 내역을 대조한 뒤,
+        새 스트림을 열고 성공 응답을 받아야 진입을 재개할 수 있다.
         """
         from websockets.asyncio.client import connect
         notified=False
@@ -105,8 +105,8 @@ class TossWebSocket:
                     yield {**frame, "received_at": now_utc().isoformat()}
                 raise CapabilityUnavailable("Toss stream closed; REST reconciliation required")
             finally:
-                # Revoke consumers before awaited heartbeat/socket cleanup. A
-                # slow close handshake must not extend entry permission.
+                # 하트비트·소켓 정리를 기다리기 전에 소비자의 권한을 회수한다.
+                # 연결 종료 핸드셰이크가 느려도 진입 허가를 연장해서는 안 된다.
                 try:disconnected()
                 finally:
                     heartbeat.cancel()

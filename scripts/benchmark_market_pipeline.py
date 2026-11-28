@@ -1,4 +1,4 @@
-"""Offline synthetic benchmark. Uses only a disposable SQLite DB; never loads .env."""
+"""오프라인 합성 벤치마크다. 일회용 SQLite DB만 사용하며 .env는 불러오지 않는다."""
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path

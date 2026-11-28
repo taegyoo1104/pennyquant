@@ -1,4 +1,4 @@
-"""Informational ETF cards; no strategy, order, or network calls."""
+"""참고용 ETF 카드이며 전략·주문·네트워크 호출을 수행하지 않는다."""
 from datetime import datetime, timedelta, timezone
 from html import escape
 from decimal import Decimal
@@ -29,7 +29,7 @@ def benchmark_cards(view, now=None, *, symbols=None, stream=None, closing=None):
     cards = []
     selected = symbols if symbols is not None else (view or {}).get('active_symbols')
     if selected is None:
-        selected = ('SPY', 'QQQ')  # Older profiles did not collect SOXX.
+        selected = ('SPY', 'QQQ')  # 이전 프로필은 SOXX를 수집하지 않았다.
     for symbol, name in BENCHMARKS.items():
         if symbol not in selected:
             continue
@@ -165,8 +165,8 @@ def _chart(points, reference, symbol, *, segments=None, trade=False, empty_messa
     if price_only:
         reference = points[0][1]
     first, last = points[0][0], points[-1][0]
-    # Show movement within the received window, even after a large opening gap.
-    # Yesterday's close determines color, but must not flatten the price range.
+    # 시가에 큰 갭이 발생한 뒤에도 수신 구간 내 움직임을 보여 준다.
+    # 전일 종가는 색상만 결정하며 가격 범위가 평평해지게 해서는 안 된다.
     low, high = min(v for _,v in points), max(v for _,v in points)
     middle = (low+high)/2
     span = max(high-low, middle*Decimal('0.0001'))
@@ -256,7 +256,7 @@ def benchmark_cards_html(cards):
             '<div class="sq-benchmark-change" style="color:'+color+'">'+e('change')+'<small>'+e('reference_label')+'</small></div>'+
             _chart(card['points'],card.get('reference'),card['symbol'],segments=card.get('segments'),trade=card.get('chart_kind') in {'trade','session_trade'},empty_message=card.get('empty_message'),session_chart=card.get('chart_kind')=='session_trade',minute_samples=card.get('sample_seconds')==60)+'<div class="sq-benchmark-trend">'+e('trend_status')+'</div>'+
             '<div class="sq-focus-time">'+e('time_label')+'</div></article>')
-    # Separate raw HTML blocks so Markdown does not absorb the cards into CSS.
+    # Markdown이 카드를 CSS에 포함하지 않도록 원시 HTML 블록을 분리한다.
     return CARD_STYLE+'\n\n'+style+'\n\n<div class="sq-benchmark-grid">'+''.join(elements)+'</div>'
 
 
@@ -278,7 +278,7 @@ def render_benchmarks(view, context, *, now=None, stream=None, closing=None):
 
 
 def render_live_benchmarks(path, *, refresh=True):
-    """Independent, small DB read; a chart tick does not rerun controls/news."""
+    """독립적인 소규모 DB 조회이며 차트 갱신으로 제어나 뉴스를 다시 실행하지 않는다."""
     import streamlit as st
     from .shared_read import read_page
     @st.fragment(run_every=2 if refresh else None)

@@ -1,4 +1,4 @@
-"""Public allowlisted home. Never dispatch user-supplied page/panel or raw diagnostic downloads."""
+"""허용 목록에 따른 공개 홈이다. 사용자가 지정한 페이지·패널이나 원시 진단 다운로드를 실행하지 않는다."""
 from pathlib import Path
 import streamlit as st
 
@@ -7,7 +7,7 @@ from .session_app import load_database, build_view
 
 @st.cache_data(ttl=10, max_entries=2, show_spinner=False)
 def snapshot(path):
-    # One shared DB read per 10s, rather than a connection/scan for every visitor.
+    # 방문자마다 연결·조회하지 않고 10초마다 DB 조회 한 번을 공유한다.
     return load_database(Path(path), page='대시보드',panel='public')
 
 
@@ -15,7 +15,7 @@ def render_public(path):
     from .overview import style
     from .operations_overview import render_operations
     style()
-    # No raw data option, system page, query parameter navigation, or downloads.
+    # 원시 데이터 옵션·시스템 페이지·쿼리 매개변수 탐색·다운로드를 제공하지 않는다.
     st.session_state['dashboard_raw_data'] = False
     @st.fragment(run_every=15)
     def home():

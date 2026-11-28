@@ -72,7 +72,7 @@ def test_source_engine_restart_and_history_recover_without_growing_normal_duplic
     restored.restore(engine.to_state())
     source=TossSessionSource(client=object())
     source.restore_seen(restored.bars)
-    # Cached/original observations cannot masquerade as new confirmations.
+    # 캐시된 관측값이나 원래 관측값을 새로운 확인 근거로 취급할 수 없다.
     assert source._new_bar_observations('TSLA',[b,b])==[]
     for x in source._new_bar_observations('TSLA',[c]): restored.on_bar(x)
     after=indicators(restored.bars['TSLA'],c.received_at)
@@ -132,7 +132,7 @@ def test_mixed_response_cannot_count_as_confirmation(reverse, tmp_path):
         assert selected_version(store.get('TSLA','2026-11-24')[1],t) is None
         retry=replace(a,received_at=t+timedelta(seconds=10))
         for accepted in source._new_bar_observations('TSLA',[retry]): engine.on_bar(accepted)
-        # The ambiguous response cannot serve as the first matching response.
+        # 모호한 응답은 첫 번째 일치 응답으로 사용할 수 없다.
         assert selected_version(engine.bars['TSLA'],retry.received_at) is None
         assert a.timestamp not in source._usable_seen_minutes('TSLA',retry.received_at)
     finally:

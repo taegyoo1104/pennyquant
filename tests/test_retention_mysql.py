@@ -1,11 +1,11 @@
-"""Opt-in, disposable MySQL tests. No production namespaces or external APIs."""
+"""명시적으로 활성화하는 일회용 MySQL 테스트이며 운영 네임스페이스나 외부 API를 사용하지 않는다."""
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import os
 
 import pytest
 
-from test_mysql_integration import mysql_repositories  # noqa: F401 - shared isolated fixture
+from test_mysql_integration import mysql_repositories  # noqa: F401 - 공유 격리 픽스처
 from sessionquant.database.retention import CURSORS, REPORT, RetentionPolicy, prune_expired
 
 pytestmark = pytest.mark.skipif(os.getenv("PQ_TEST_MYSQL") != "1", reason="requires opt-in real MySQL 8")
@@ -59,8 +59,8 @@ def test_startup_probe_is_read_only_and_rechecks_after_cleanup_without_repeating
     assert any("FORCE INDEX (PRIMARY)" in sql for sql in queries)
     monkeypatch.setattr(repo, "_execute", execute)
     assert prune_expired(repo, policy, now=now, apply=True, receipt=receipt(tmp_path, now))["deleted"] == 1
-    # A second update on the same trading day sees newly collected data, but
-    # skips cleanup because only protected/retained rows remain eligible by age.
+    # 같은 거래일의 두 번째 갱신은 새로 수집한 데이터를 확인하지만,
+    # 경과 시간 기준에 해당하는 행이 보호·보존 대상뿐이므로 정리를 건너뛴다.
     seed(repo, "quote_snapshots", "today", now, days=0)
     seed(repo, "research_events", "today", now, days=0, kind="engine_batch", run_id="today", data={})
     report_before = repo.get_control(REPORT)
@@ -120,7 +120,7 @@ def test_startup_probe_engine_lease_blocks_external_writer_and_is_released(mysql
         assert result["scanned"] == 0 and result["tables"] == {}
     assert probe_with_engine_lease(reader, policy)["status"] == "CLEAR"
     assert reader._lease_depth == 0
-    # Backup/apply must acquire independently after the read-only probe exits.
+    # 읽기 전용 점검이 종료된 뒤 백업·적용 작업이 각각 잠금을 획득해야 한다.
     with owner.engine_lease():
         assert owner._lease_depth == 1
 
@@ -172,7 +172,7 @@ def test_postclose_retention_archives_finished_day_and_keeps_first_recovery_back
     now = datetime(2026, 11, 20, 21, 5, tzinfo=timezone.utc)
     repo = mysql_repositories(environment='PAPER_LOCAL')
     seed(repo, 'research_events', 'closed-batch', now, days=1/24, kind='engine_batch', run_id='closed', data={})
-    assert prune_expired(repo, POLICY, now=now)['eligible'] == 0  # opt-in only
+    assert prune_expired(repo, POLICY, now=now)['eligible'] == 0  # 명시적으로 활성화한 경우에만 실행한다.
     policy = replace(POLICY, intraday_auxiliary=True)
     report = prune_expired(repo, policy, now=now, apply=True, receipt=receipt(tmp_path, now))
     assert report['deleted'] == 1
@@ -198,8 +198,8 @@ def test_postclose_retention_archives_finished_day_and_keeps_first_recovery_back
     assert marker['runs']['closed'] == first['runs']['closed']
     assert marker['runs']['new-run']['backup'] == 'sessionquant-20261120T210500Z-second.tar.gz'
 
-    # A new marker must still commit atomically with its data deletion, even
-    # when prior runs are already marked and need no further writes.
+    # 이전 실행에 이미 표식이 있어 추가 쓰기가 필요 없더라도,
+    # 새 표식은 해당 데이터 삭제와 함께 원자적으로 커밋해야 한다.
     seed(repo, 'research_events', 'failed-new-run-row', now, days=1/24, kind='engine_batch', run_id='failed-run', data={})
     def fail(name, value):
         original(name, value)
@@ -314,8 +314,8 @@ def test_imported_timestamp_protects_records_after_persistence_dates_expire(mysq
         captured = repo._execute("SELECT captured_at FROM pq_quote_snapshots WHERE namespace=%s AND record_id=%s",
                                  (repo.namespace, key), fetch="one")[0]
         assert captured == old.replace(tzinfo=None)
-        # Model restored records that have aged in storage; leave the actual
-        # import projection intact so captured_at cannot mask the payload guard.
+        # 저장 중 오래된 복원 레코드를 모사한다. captured_at이 페이로드 방어 검사를
+        # 가리지 않도록 실제 가져오기 프로젝션은 그대로 둔다.
         repo._execute("UPDATE pq_quote_snapshots SET created_at=%s,updated_at=%s WHERE namespace=%s AND record_id=%s",
                       (old.replace(tzinfo=None), old.replace(tzinfo=None), repo.namespace, key))
     preview = prune_expired(repo, POLICY, now=now)
@@ -599,7 +599,7 @@ def test_timeout_splits_small_reads_and_preserves_protected_records(mysql_reposi
     assert [row['id'] for row in repo.all('research_events')] == ['keep']
     assert not repo.get_control(CURSORS)['positions'].get('research_events')
     if phase == 'keys':
-        # Once a smaller lookup works, later pages never repeat oversized reads.
+        # 더 작은 범위의 조회가 성공하면 이후 페이지에서도 과도한 읽기를 반복하지 않는다.
         assert [size for size in attempts if size > 2] == [25, 12, 6, 3]
     else:
         first_page_end = max(attempts[0])

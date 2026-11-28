@@ -1,4 +1,4 @@
-"""Daily operating subset; minute coverage never grants trading eligibility."""
+"""일별 운영 부분집합이며 분봉 확보율이 매매 적격성을 부여하지 않는다."""
 from datetime import timedelta
 from functools import lru_cache
 
@@ -25,7 +25,7 @@ def operating_session(now):
 
 
 def inspect_history(store, symbols, now, *, inspections=None):
-    """Read-only by default; runtime can supply persistent, content-bound checks."""
+    """기본은 읽기 전용이며 런타임은 내용에 결부된 영속 검증 결과를 제공할 수 있다."""
     now = utc(now)
     day, opened, _ = operating_session(now)
     plan = history_plan(opened)
@@ -78,7 +78,7 @@ class DailyHistorySelection:
         self.startup_pending = startup_pending
         self.inspections = None
         saved = repo.get_control(CONTROL, {}) or {}
-        # A new process rechecks pre-open preparation; an active session remains frozen.
+        # 새 프로세스는 개장 전 준비를 다시 확인하며 진행 중인 세션은 고정 상태를 유지한다.
         self.frame = saved if saved.get('frozen') else {}
 
     def ensure(self, symbols, now):
@@ -88,8 +88,8 @@ class DailyHistorySelection:
         if (not self.startup_pending and bounds and now >= bounds[1]
                 and frame.get('frozen') and frame.get('session') == str(now.astimezone(NEW_YORK).date())
                 and utc(frame['checked_at']) <= now):
-            # Keep today's frozen operating selection during shutdown grace.
-            # Explicit history/backfill commands still use the next session plan.
+            # 종료 유예 기간에는 오늘 고정된 운영 선정 결과를 유지한다.
+            # 명시적인 이력·과거 데이터 보충 명령은 계속 다음 세션 계획을 사용한다.
             return frame
         day, opened, _ = operating_session(now)
         if self.startup_pending:
@@ -102,7 +102,7 @@ class DailyHistorySelection:
         if (frame.get('session') != day or utc(frame['checked_at']) > now
                 or (frozen and not frame.get('frozen'))
                 or (not frame.get('frozen') and frame.get('base_symbols') != list(symbols))):
-            # A fresh reader also sees backfills committed since the collector started.
+            # 새 판독기는 수집기 시작 이후 확정된 과거 데이터 보충 결과도 읽는다.
             frame = inspect_history(HistoryStore(self.repo), symbols, now,inspections=self.inspections)
             frame['frozen'] = frozen
             self.frame = frame
@@ -117,5 +117,5 @@ class DailyHistorySelection:
             return []
         frame = self.ensure(symbols, now)
         included = set(frame['included_symbols'])
-        # A cap/universe change can remove members but cannot add them intraday.
+        # 시총·유니버스 변경으로 구성원을 제외할 수는 있지만 장중에 추가할 수는 없다.
         return [s for s in symbols if s in included]

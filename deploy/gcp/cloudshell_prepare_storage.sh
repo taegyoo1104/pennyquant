@@ -1,5 +1,5 @@
 #!/bin/bash
-# User-operated recovery for the existing sessionquant deployment. No deletion.
+# 사용자가 직접 수행하는 기존 sessionquant 배포의 복구 작업이다. 삭제는 하지 않는다.
 set -Eeuo pipefail
 trap 'echo "준비가 중단됐습니다. 운영 VM을 켜지 말고 마지막 출력과 디스크 연결 상태를 확인하세요." >&2' ERR
 cd "$(dirname "$0")"

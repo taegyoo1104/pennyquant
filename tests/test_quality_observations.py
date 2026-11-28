@@ -1,4 +1,4 @@
-"""Retain old observations for diagnosis while all expired entry gates stay closed."""
+"""만료된 모든 진입 관문을 닫아 둔 채 진단을 위해 과거 관측값을 유지한다."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 

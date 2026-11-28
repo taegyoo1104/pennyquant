@@ -1,4 +1,4 @@
-"""Large-backup deadline ordering, recoverable failures, and archive compatibility."""
+"""대용량 백업의 기한 순서, 복구 가능한 실패, 아카이브 호환성을 검증한다."""
 
 import gzip
 import importlib.util
@@ -29,7 +29,7 @@ def test_package_keeps_gzip_tar_and_sql_layout_and_refuses_overwrite(tmp_path):
     (app / "state.json").write_text('{"fixture":true}')
     destination = tmp_path / "backup.tar.gz"
     packager().package(database, app, destination)
-    # Read to EOF to check the gzip CRC, as the shell verifier does.
+    # 셸 검증기처럼 EOF까지 읽어 gzip CRC를 확인한다.
     with gzip.open(destination, "rb") as stream:
         assert stream.read()
     with tarfile.open(destination, "r:gz") as archive:
@@ -65,7 +65,7 @@ def test_shutdown_deadline_covers_backup_and_container_stop_budgets():
     assert "SQ_MAINTENANCE_SECONDS:-2700" in stop
     outer = [int(n) for n in re.findall(r"TimeoutStartSec=(\d+)", start)]
     outer.append(int(re.search(r"TimeoutStartSec=(\d+)", (DEPLOY / "sessionquant-cost-guard.service").read_text())[1]))
-    assert backup == 5400 and backup > 1928  # measured successful production backup
+    assert backup == 5400 and backup > 1928  # 성공한 운영 백업의 실측값
     assert cleanup == 2730 and all(limit == 16200 for limit in outer)
     assert "retention_after_update.sh" in stop
     assert len(outer) == 3 and all(limit > app_stop + backup + kill_after + cleanup + cleanup_kill + final_backup + 480 + 120 for limit in outer)

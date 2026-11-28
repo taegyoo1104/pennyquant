@@ -1,4 +1,4 @@
-"""Reference tables must show the same ETF stream as the main dashboard."""
+"""참고 표는 메인 대시보드와 동일한 ETF 스트림을 표시해야 한다."""
 from copy import deepcopy
 from datetime import timedelta
 
@@ -25,7 +25,7 @@ def test_soxx_price_matches_main_even_without_rest_price_record(state):
     assert soxx['관측 가격']=='$134.36' and soxx['가격 종류']=='체결가'
     assert soxx['공급원']=='토스 웹소켓 체결'
     assert soxx['가격 수신']=={'CONNECTED':'최근 수신','BACKOFF':'재접속 중','STOPPED':'수신 중지'}[state]
-    # Receiving a trade is not evidence that candle analytics are complete.
+    # 체결을 수신했다는 사실은 캔들 분석이 완료되었다는 근거가 아니다.
     assert soxx['품질']=='UNKNOWN' and soxx['분석 상태']=='확인 필요'
     assert soxx['5분 ETF 등락률(%)'] is None
     assert (view,stream)==original

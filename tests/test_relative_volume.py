@@ -29,7 +29,7 @@ def calculate(bars=None, current=900, now=NOW, **kwargs):
 
 
 def test_same_elapsed_minute_cumulative_average():
-    # Prior cumulative volumes: 900, 600, 300 -> mean600. Current900 ->1.5x.
+    # 과거 누적 거래량: 900, 600, 300 -> 평균 600. 현재 900 -> 1.5배.
     assert calculate() == pytest.approx(1.5)
     assert calculate(current=0) == 0.0
 
@@ -41,7 +41,7 @@ def test_unknown_corporate_action_quality_is_not_assumed():
 
 def test_missing_minute_or_missing_recent_session_is_unknown():
     assert calculate(history()[1:]) is None
-    # Older complete data cannot replace a missing November12 session.
+    # 더 오래된 완전한 데이터로 누락된 11월 12일 세션을 대체할 수 없다.
     incomplete = session_bars("2026-11-11", 200) + session_bars("2026-11-10", 100) + session_bars("2026-11-09", 50)
     assert calculate(incomplete) is None
 
@@ -68,21 +68,21 @@ def test_identical_duplicates_are_deduplicated_but_revisions_are_unknown():
 
 
 def test_dst_changes_use_elapsed_market_minutes_instead_of_utc_clock_time():
-    # March9 has switched to EDT; March6/5 still use EST.
+    # 3월 9일은 EDT로 전환되었지만 3월 6일/5일은 여전히 EST를 사용한다.
     bars = session_bars("2026-03-09", 300, hour=13) + session_bars("2026-03-06", 200) + session_bars("2026-03-05", 100)
     now = datetime(2026, 3, 10, 13, 33, tzinfo=UTC)
     assert calculate(bars, now=now) == pytest.approx(1.5)
 
 
 def test_holidays_are_not_required_as_historical_sessions():
-    # Thanksgiving November26 is closed. November27 is a13:00 close, but its
-    # first three minutes remain comparable to November30's first three.
+    # 추수감사절인 11월 26일은 휴장이다. 11월 27일은 13:00에 폐장하지만,
+    # 개장 후 첫 3분은 여전히 11월 30일의 첫 3분과 비교할 수 있다.
     bars = session_bars("2026-11-27", 300) + session_bars("2026-11-25", 200) + session_bars("2026-11-24", 100)
     assert calculate(bars, now=datetime(2026, 11, 30, 14, 33, tzinfo=UTC)) == pytest.approx(1.5)
 
 
 def test_short_prior_sessions_are_excluded_when_they_cannot_reach_elapsed_minute():
-    #14:00 ET is270 minutes after open. Nov27 closed at13:00, so use Nov25/24/23.
+    # 동부 시각 14:00은 개장 270분 후다. 11월 27일은 13:00에 폐장했으므로 11월 25일/24일/23일을 사용한다.
     bars = (
         session_bars("2026-11-27", 99999, minutes=210)
         + session_bars("2026-11-25", 300, minutes=270)
@@ -104,8 +104,8 @@ def test_invalid_current_volume_is_unknown(value):
 
 @pytest.mark.parametrize("value", [-1, 1.5, True])
 def test_invalid_historical_volume_is_unknown(value):
-    # Negative volume cannot pass Bar construction; mutation simulates an
-    # unvalidated import without weakening the shared immutable model.
+    # 음수 거래량으로는 Bar를 생성할 수 없으므로, 공통 불변 모델을 약화하지 않고
+    # 변경을 통해 검증되지 않은 데이터 가져오기를 시뮬레이션한다.
     bars = history()
     object.__setattr__(bars[0], "volume", value)
     assert calculate(bars) is None
@@ -127,7 +127,7 @@ def test_default_twenty_session_window_computes_when_complete():
              "2026-11-05", "2026-11-04", "2026-11-03", "2026-11-02", "2026-10-30",
              "2026-10-29", "2026-10-28", "2026-10-27", "2026-10-26", "2026-10-23",
              "2026-10-22", "2026-10-21", "2026-10-20", "2026-10-19", "2026-10-16"]
-    # Before November's DST change, regular-session open was13:30 UTC.
+    # 11월 서머타임 전환 전 정규장 개장 시각은 UTC 13:30이었다.
     bars = [bar for day in dates for bar in session_bars(day, 100, hour=13 if day < "2026-11-01" else 14)]
     assert relative_volume(900, NOW, bars, symbol="PQEX", corporate_actions_verified=True) == 3.0
 

@@ -75,7 +75,7 @@ async def test_missing_bar_retries_are_bounded_and_obey_provider_backoff(tmp_pat
             clock.now = NOW+timedelta(minutes=5, seconds=1+offset)
             await current.poll([], priority_symbols=['T001'])
             assert manager.state['last_cycle_calls'] <= 8
-            current = source()  # Persisted schedule must survive source recreation.
+            current = source()  # 소스를 다시 생성해도 저장된 일정을 유지해야 한다.
         assert len(attempts) == (2 if throttle else 3)
         incident = repo.get_control('candle_delay_incidents_v1', {})['events'][0]
         assert incident['symbols'][0]['symbol'] == 'T001'

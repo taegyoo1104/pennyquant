@@ -1,8 +1,8 @@
-"""Review a logical Paper backup in an isolated disposable MySQL, without starting the app.
+"""앱을 시작하지 않고 격리된 일회용 MySQL에서 모의거래 논리 백업을 검토한다.
 
-Only summary fields are exported. No credentials, raw news, account identifiers, SQL,
-or unrestricted exception messages are included in the report. Requires Python 3.10+
-and Docker. No third party Python packages or GCP VM access are needed.
+요약 필드만 내보낸다. 보고서에는 인증정보, 뉴스 원문, 계정 식별자, SQL,
+또는 제한 없이 수집한 예외 메시지를 포함하지 않는다. Python 3.10 이상과
+Docker가 필요하며 외부 Python 패키지나 GCP VM 접근 권한은 필요하지 않다.
 """
 from __future__ import annotations
 
@@ -141,7 +141,7 @@ def add_entry(group, symbol, row, body):
     for key in ('decision_blockers', 'selection_blockers', 'allocation_reasons', 'strategy_wait', 'volume_reasons'):
         tally(stock[key], row[key])
     stock['samples'].append(row)
-    if len(stock['samples']) > 6: del stock['samples'][2]  # First two and latest four retained observations.
+    if len(stock['samples']) > 6: del stock['samples'][2]  # 처음 두 개와 최근 네 개의 관측값을 유지한다.
 
 
 def stamp(value):
@@ -348,7 +348,7 @@ RESEARCH_FIELDS = ('kind', 'available_at', 'data.control_state', 'data.scope_blo
 
 
 class RowDecodeError(ValueError):
-    """Only location/size metadata; never retain the failed JSON or decoder message."""
+    """위치와 크기 메타데이터만 보관하며 처리에 실패한 JSON이나 디코더 메시지는 남기지 않는다."""
     def __init__(self, field, error_type, encoded_bytes, position=None):
         self.details = {'field': field, 'error_type': error_type, 'encoded_bytes': encoded_bytes,
                         'json_position': position}
@@ -356,7 +356,7 @@ class RowDecodeError(ValueError):
 
 
 def read_query(kind):
-    """Hex-encoded TSV columns avoid rebuilding a large nested JSON_OBJECT in MySQL."""
+    """TSV 열을 16진수로 인코딩해 MySQL에서 큰 중첩 JSON_OBJECT를 다시 구성하지 않도록 한다."""
     def hex_json(expression): return f'HEX(CONVERT({expression} USING utf8mb4))'
     if kind == 'controls':
         names = ','.join("'"+key+"'" for key in CONTROLS)
@@ -391,8 +391,8 @@ def decode_columns(line, kind):
         fields = {key: cell(index+3, key, as_json=True) for index, key in enumerate(RESEARCH_FIELDS)}
         body = {key.removeprefix('data.'): value for key, value in fields.items() if key.startswith('data.')}
         decisions = body.get('decisions')
-        # Older/compact records may retain a total without all decision details.
-        # Preserve that saved total rather than replacing it with zero/list size.
+        # 오래되었거나 축약된 기록에는 판단 세부 정보 없이 총계만 남아 있을 수 있다.
+        # 저장된 총계를 0이나 목록 크기로 대체하지 않고 유지한다.
         if type(body.get('decision_count')) is not int or body['decision_count'] < 0:
             body['decision_count'] = len(decisions) if isinstance(decisions, list) else 0
         row['data'] = {'kind': fields['kind'], 'available_at': fields['available_at'], 'data': body}
@@ -414,7 +414,7 @@ def consume_stream(lines, kind, review, transport):
             transport['rows_failed'] += 1
             if len(transport['samples']) < 20:
                 first = line.split(b'\t', 1)[0]
-                # seq is numeric; controls use an ordinal so an arbitrary name cannot leak.
+                # seq는 숫자이며, 제어 항목에는 순번을 사용해 임의의 이름이 유출되지 않도록 한다.
                 seq = int(first) if kind != 'controls' and first.isdigit() and len(first) < 20 else None
                 transport['samples'].append({'table': kind, 'row_ordinal': counters['rows_seen'],
                                              'seq': seq, **exc.details})
@@ -446,7 +446,7 @@ def review_backup(backup, since, until, entry_since=None, entry_until=None):
                     if time.monotonic() >= deadline: raise RuntimeError('temporary_mysql_start_failed') from None
                     time.sleep(1)
             print('임시 DB 준비 완료. 백업 복원 중…', flush=True)
-            # Read only the SQL member; never extract arbitrary archive paths or app secrets.
+            # SQL 항목만 읽으며 임의의 아카이브 경로나 앱의 비밀정보를 추출하지 않는다.
             with tarfile.open(backup, 'r:gz') as archive:
                 members = [m for m in archive.getmembers() if m.name in {'database.sql.gz', 'database.sql'}]
                 if len(members) != 1 or not members[0].isfile(): raise ValueError('backup_sql_member_invalid')
@@ -494,7 +494,7 @@ def review_backup(backup, since, until, entry_since=None, entry_until=None):
             return result
         finally:
             if created:
-                # Unique container and its anonymous volume only. No global prune.
+                # 이 작업 전용 컨테이너와 해당 익명 볼륨만 정리하며 전체 정리는 하지 않는다.
                 cleanup = subprocess.run(['docker', 'rm', '-fv', name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if cleanup.returncode: print('임시 컨테이너 정리 실패: '+name, flush=True)
 
@@ -527,7 +527,7 @@ def main():
             print(namespace, json.dumps({'counts':data['counts_in_window'], 'focus_max':data['focus']['max_count']}, ensure_ascii=False))
         if result['report_status'] == 'PARTIAL': raise SystemExit(2)
     except Exception as exc:
-        # Do not print Docker command env values, SQL, or server exception text.
+        # Docker 명령의 환경 변수 값, SQL, 서버 예외 메시지를 출력하지 않는다.
         known = {'temporary_mysql_start_failed', 'backup_sql_member_invalid', 'backup_import_failed',
                  'backup_read_failed', 'temporary_disk_needs_2GiB_free'}
         reason = str(exc) if str(exc) in known else type(exc).__name__

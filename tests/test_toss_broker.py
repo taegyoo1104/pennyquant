@@ -287,7 +287,7 @@ async def test_live_quotes_never_simulate_fills_and_only_actual_partial_fills_ar
     assert manager.orders["pq-live"].filled_qty == 2
     assert manager.account.cash == 66
     assert len(manager.fills) == 1
-    assert await manager.synchronize()  # Same cumulative execution cannot book twice.
+    assert await manager.synchronize()  # 같은 누적 체결을 두 번 장부에 반영할 수는 없다.
     assert len(manager.fills) == 1 and manager.account.cash == 66
 
 

@@ -1,4 +1,4 @@
-"""Disputed book timestamps cannot drive entries, fills or risk exits."""
+"""시각이 충돌하는 호가장으로 진입, 체결, 위험 청산을 수행할 수 없다."""
 from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta

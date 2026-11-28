@@ -1,4 +1,4 @@
-"""Credit estimates read relevant small fields without losing legacy uncertainty."""
+"""크레딧 추정은 기존 자료의 불확실성을 유지하면서 관련된 작은 필드만 읽는다."""
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 

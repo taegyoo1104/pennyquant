@@ -32,8 +32,8 @@ class ReferenceStore:
         prior = [r for r in rows if r['event_at'] == row['event_at'] and row['event_at'] is not None]
         if row['stream'] == 'daily':
             from .daily import completed
-            # A forming daily candle changing is normal, not a historical
-            # correction. Keep genuine conflicts between completed bars blocked.
+            # 형성 중인 일봉이 변하는 것은 정상이며 과거 자료 정정이 아니다.
+            # 완성된 봉 사이의 실제 충돌은 계속 차단한다.
             prior = [r for r in prior if completed(r) and completed(row)
                      and (r['values'], r['currency']) != (row['values'], row['currency'])]
         if prior:
@@ -92,9 +92,9 @@ class ReferenceStore:
             peers = [r for r in rows if r['event_at'] == row['event_at']]
             if any((r['values'], r['currency']) != (row['values'], row['currency']) for r in peers):
                 continue
-            # Old caches marked a final bar as a revision of the forming bar.
-            # Recover its read view only when completed observations agree;
-            # leave the original audit records and trading verification intact.
+            # 이전 캐시는 확정 봉을 형성 중 봉의 수정본으로 표시했다.
+            # 완료된 관측값이 일치할 때만 조회 결과를 복구하며
+            # 원래 감사 기록과 거래 검증은 그대로 유지한다.
             row = deepcopy(row)
             if row['quality_status'] == 'REVISION_PENDING':
                 reasons = [r for r in row['quality_reasons'] if r != 'revision_unresolved']

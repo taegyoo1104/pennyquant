@@ -1,8 +1,8 @@
-"""Bounded Paper maintenance of expired auxiliary data, after a verified backup.
+"""백업 검증 후 만료된 보조 데이터를 제한된 범위에서 정리하는 Paper 유지보수.
 
-Financial ledgers, RVOL history, cost accounting and recovery controls are never
-age-pruned. Replay is retained by default; the opt-in intraday policy expires raw
-replay inputs after backup and marks affected runs as incomplete for export.
+금융 원장, RVOL 이력, 비용 회계와 복구 제어 정보는 기간이 지났다는 이유로 삭제하지 않는다.
+재생 자료는 기본적으로 보존한다. 별도로 활성화하는 장중 보관 정책은 백업 후 원본 재생
+입력을 만료시키고 해당 실행 기록을 내보내기 관점에서 불완전한 것으로 표시한다.
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ class RetentionPolicy:
             raise ValueError("뉴스 보관 기간은 진단 기록 보관 기간 이상이어야 합니다.")
 
 
-# Explicit allowlist. No caller-supplied table names or SQL predicates.
+# 명시적인 허용 목록이며 호출자가 제공한 테이블 이름이나 SQL 조건식은 사용하지 않는다.
 DIAGNOSTIC_COPIES = ("news_ingestions", "news_enrichments", "macro_context_snapshots")
 RULES = (
     *((kind, "diagnostics_days", "1=1") for kind in (
@@ -76,8 +76,8 @@ def retention_cutoff(policy, age, now):
     if age == "intraday":
         from ..market.bars import session_bounds
         bounds = session_bounds(now)
-        # Ended sessions can be archived at shutdown. Before/during the next
-        # session protect today's rows; unknown calendars never clear today.
+        # 종료된 거래 세션은 프로그램 종료 시 보관할 수 있다. 다음 거래 세션 전과 진행 중에는
+        # 오늘의 행을 보호하며 거래 일정이 불명확하면 오늘의 행을 삭제하지 않는다.
         if bounds is not None and now >= bounds[1]:
             return now
         return now.astimezone(ZoneInfo("America/New_York")).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
@@ -95,7 +95,7 @@ def _mark_pruned_runs(repo, runs, report, cutoff):
     recorded = _pruned_runs(repo)
     changed = False
     for run in runs:
-        # Preserve the first pre-deletion backup, not a later partial backup.
+        # 나중의 부분 백업 대신 삭제 전에 만든 첫 백업을 보존한다.
         if run not in recorded:
             recorded[run] = {"before": cutoff.isoformat(), "backup": report["backup"]}
             changed = True
@@ -120,7 +120,7 @@ def _decode(value):
 
 
 def _protected_ids(repo, deadline, clock):
-    """Read small projections, not whole ledgers. Incomplete discovery aborts deletion."""
+    """전체 원장 대신 작은 투영을 읽는다. 탐색이 불완전하면 삭제를 중단한다."""
     protected = {"news": set(), "selection": set()}
     for table, field, target in (("signals", "news_id", "news"), ("order_intents", "selection_id", "selection")):
         after = 0
@@ -153,11 +153,11 @@ def _projection_paths(kind):
 
 
 def _projection(kind, source="payload"):
-    # Express all protection paths as one document projection instead of an
-    # independent JSON_EXTRACT expression per field. Legacy disk pages still
-    # have to be read; this does not guarantee a particular I/O speedup.
-    # JSON columns (not VARCHAR/DATETIME) preserve malformed values so the
-    # Python protection checks still reject them instead of coercing them.
+    # 필드마다 독립적인 JSON_EXTRACT 식을 쓰는 대신 모든 보호 경로를
+    # 하나의 문서 투영으로 표현한다. 기존 디스크 페이지는 여전히 읽어야 하므로
+    # 특정 수준의 I/O 속도 향상을 보장하지는 않는다.
+    # VARCHAR/DATETIME 대신 JSON 열을 사용해 잘못된 값을 보존한다.
+    # 따라서 Python의 보호 검사가 값을 강제 변환하지 않고 계속 거부할 수 있다.
     paths = _projection_paths(kind)
     columns = ",".join(f"`{key}` JSON PATH '{path}' NULL ON EMPTY ERROR ON ERROR"
                        for key, path in paths.items())
@@ -168,10 +168,10 @@ def _projection(kind, source="payload"):
 
 @contextmanager
 def _stage_timing(table, phase, *, batch=None):
-    """Bounded local diagnostics; never retain SQL, JSON bodies or identities."""
+    """제한된 로컬 진단이며 SQL, JSON 본문이나 식별 정보는 절대 보관하지 않는다."""
     metrics = table.setdefault("timings", {}).setdefault(
         phase, {"calls": 0, "seconds": 0.0, "max_seconds": 0.0, "timeouts": 0})
-    started = monotonic()  # Separate from the injectable policy/budget clock.
+    started = monotonic()  # 주입 가능한 정책/예산 시계와 분리한다.
     try:
         yield
     except Exception as exc:
@@ -189,7 +189,7 @@ def _stage_timing(table, phase, *, batch=None):
 
 
 def _read_payload_page(repo, kind, condition, keys, table, deadline, clock, *, cache_writes=False, use_metadata=True, cache_filter=None):
-    """Split timed-out reads, never skip a record or authorize partial deletion."""
+    """시간 초과된 읽기를 나누되 기록을 건너뛰거나 부분 삭제를 허용하지 않는다."""
     if clock() >= deadline:
         raise TimeoutError("자료 조회 전체 시간 한도")
     table["read_phase"] = "PAYLOAD"
@@ -231,8 +231,8 @@ def _read_payload_page(repo, kind, condition, keys, table, deadline, clock, *, c
                 f"WHERE namespace=%s AND seq IN ({placeholders})",
                 (repo.namespace, *(key[0] for key in keys)), fetch="all")
         elapsed = table['timings']['PAYLOAD']['seconds'] - before_seconds
-        # Leave headroom below the unchanged 3s query cap. Learn from successful
-        # slow pages instead of repeatedly timing out on large legacy records.
+        # 기존 3초 쿼리 제한보다 여유를 둔다. 큰 기존 기록에서 반복적으로 시간 초과를
+        # 내는 대신 느리지만 성공한 페이지에서 적절한 크기를 학습한다.
         if elapsed > .75 and len(keys) > 1:
             size = max(1, int(len(keys) * .75 / elapsed))
             table['payload_batch_size'] = min(table.get('payload_batch_size', 10), size)
@@ -245,9 +245,9 @@ def _read_payload_page(repo, kind, condition, keys, table, deadline, clock, *, c
         if not isinstance(exc, MySQLRepositoryError) or exc.code != 3024:
             raise
         if len(keys) == 1:
-            # Splitting cannot make this legacy JSON any smaller. Give this
-            # exact row one bounded recovery read, without skipping its safety
-            # metadata or resetting the overall maintenance deadline.
+            # 분할해도 이 기존 JSON 자체의 크기는 줄일 수 없다. 이 행에 한해
+            # 안전성 메타데이터를 건너뛰거나 전체 유지보수 마감 시각을 재설정하지 않고
+            # 제한된 복구 읽기를 한 번 허용한다.
             remaining_ms = int((deadline - clock()) * 1000)
             if remaining_ms <= 3000:
                 raise TimeoutError("단일 자료 재조회에 필요한 전체 시간이 부족합니다.") from exc
@@ -260,7 +260,7 @@ def _read_payload_page(repo, kind, condition, keys, table, deadline, clock, *, c
         else:
             table["read_splits"] = table.get("read_splits", 0) + 1
             half = len(keys) // 2
-            # Reuse successful sub-batches even if a later batch exhausts budget.
+            # 뒤의 묶음에서 예산이 소진되더라도 성공한 하위 묶음은 재사용한다.
             table["payload_batch_size"] = min(table.get("payload_batch_size", 10), half)
             return (_read_payload_page(repo, kind, condition, keys[:half], table, deadline, clock,
                                       cache_writes=cache_writes, use_metadata=use_metadata, cache_filter=cache_filter)
@@ -279,9 +279,9 @@ def _read_payload_page(repo, kind, condition, keys, table, deadline, clock, *, c
             from .mysql_repository import MySQLRepositoryError
             if not isinstance(exc, MySQLRepositoryError) or exc.code != 3024:
                 raise
-            # Only the optional cache transaction rolled back. Original rows
-            # have already passed the bounded read; deletion still rechecks
-            # the original predicate when no valid metadata is available.
+            # 선택적인 캐시 트랜잭션만 롤백되었다. 원본 행은 이미 제한된 읽기를
+            # 통과했으며 유효한 메타데이터가 없으면 삭제 시 원래의 조건식을
+            # 다시 검사한다.
             table['metadata_write_timeouts'] = table.get('metadata_write_timeouts', 0) + 1
         table['read_phase'] = 'PAYLOAD'
     return rows
@@ -302,7 +302,7 @@ def _unused(kind, metadata, cutoff, protected):
                 if utc(value) >= cutoff:
                     return False
             except (ValueError, TypeError, AttributeError, OverflowError):
-                return False  # Unknown dates cannot prove expiry.
+                return False  # 날짜가 불명확하면 만료되었음을 입증할 수 없다.
     return True
 
 
@@ -318,7 +318,7 @@ def _generation_baseline(previous, kind, now):
 
 
 def _observe_retention(repo, report, previous, protected, removed_sequences, deadline, clock, now):
-    """Use only spare cleanup budget; capped samples never imply an empty backlog."""
+    """남는 정리 예산만 사용하며 상한이 있는 표본으로 대기 작업이 없다고 단정하지 않는다."""
     remaining = min(2000, report["policy"]["max_rows"] - report["scanned"])
     summary = {"backlog_status": "UNKNOWN", "eligible_backlog_min": None,
                "oldest_eligible_age_days": None, "observation_scanned": 0}
@@ -358,10 +358,10 @@ def _observe_retention(repo, report, previous, protected, removed_sequences, dea
         return rows
 
     def research_rows(phase, keys, condition, *, protection_fields=True):
-        """Reuse validated retention metadata within the observation's own budget.
+        """검증된 보관 기간 메타데이터를 해당 관측에 할당된 예산 내에서 재사용한다.
 
-        Never call the maintenance reader here: its 3s allowance and optional
-        backfill writes do not belong to these read-only 250ms observations.
+        여기서는 유지보수 판독기를 호출하지 않는다. 3초의 허용 시간과 선택적인 과거 자료
+        채우기 쓰기는 이 읽기 전용 250ms 관측에 속하지 않는다.
         """
         from . import retention_metadata
         sql, params = retention_metadata.read_query(repo, keys, condition)
@@ -397,8 +397,8 @@ def _observe_retention(repo, report, previous, protected, removed_sequences, dea
         baseline = _generation_baseline(previous, kind, now)
         cutoff = retention_cutoff(report["policy"], age, now)
         try:
-            # An index endpoint is a baseline, never an insertion count. Sequence
-            # gaps and other namespaces must not be counted as generated rows.
+            # 인덱스 끝점은 기준값이지 삽입 건수가 아니다. 순번의 빈 구간과 다른
+            # 네임스페이스를 생성된 행으로 세어서는 안 된다.
             endpoint = read("HIGH_WATER", f"seq FROM pq_{kind} FORCE INDEX (ix_namespace_seq) "
                             "WHERE namespace=%s ORDER BY seq DESC LIMIT 1", (repo.namespace,), 1)
             high_water = max(endpoint[0][0] if endpoint else 0, removed_sequences[kind]["highest"],
@@ -410,8 +410,8 @@ def _observe_retention(repo, report, previous, protected, removed_sequences, dea
             backlog_quota = (quota - 1) // 2 if baseline else quota - 1
             backlog_limit = backlog_quota // 2 if use_metadata else backlog_quota
             if use_metadata:
-                # Covering keys first; only missing/stale metadata may touch a
-                # bounded set of legacy JSON bodies. Charge keys and rows alike.
+                # 커버링 키를 먼저 읽고 메타데이터가 없거나 오래된 경우에만 제한된
+                # 수의 기존 JSON 본문을 읽는다. 키와 행 모두 예산에서 차감한다.
                 keys = read("BACKLOG_KEYS", "seq,captured_at FROM pq_research_events "
                             "FORCE INDEX (ix_namespace_captured) WHERE namespace=%s "
                             "AND captured_at<%s ORDER BY captured_at,seq LIMIT %s",
@@ -440,10 +440,10 @@ def _observe_retention(repo, report, previous, protected, removed_sequences, dea
                                    oldest_eligible_age_days=round((now - oldest).total_seconds() / 86400, 3))
             if baseline:
                 generation_limit = quota - 1 - backlog_quota
-                # Read a covering index first. Evaluating JSON while walking a
-                # secondary index needlessly loads many large replay payloads.
+                # 먼저 커버링 인덱스를 읽는다. 보조 인덱스를 순회하며 JSON을 평가하면
+                # 많은 대형 재생 페이로드를 불필요하게 불러오게 된다.
                 if condition != "1=1":
-                    generation_limit //= 2  # charge both keys and payload reads
+                    generation_limit //= 2  # 키와 페이로드 읽기 모두 예산에서 차감한다.
                 keys = read("GENERATION_KEYS", f"seq FROM pq_{kind} FORCE INDEX (ix_namespace_seq) "
                                 "WHERE namespace=%s AND seq>%s AND seq<=%s ORDER BY seq LIMIT %s",
                                 (repo.namespace, baseline[0], high_water, generation_limit), generation_limit)
@@ -479,8 +479,8 @@ def _observe_retention(repo, report, previous, protected, removed_sequences, dea
                                   interval_seconds=(now - baseline[1]).total_seconds())
             observation["status"] = "COMPLETE"
         except Exception as exc:
-            # A failed read is unknown observability, not a reason to broaden
-            # deletion or discard already committed maintenance results.
+            # 읽기 실패는 관측 결과를 알 수 없다는 뜻이며 삭제 범위를 넓히거나
+            # 이미 커밋한 유지보수 결과를 버릴 이유가 되지 않는다.
             exhausted = isinstance(exc, ObservationBudgetExhausted)
             observation["status"] = "BUDGET_EXHAUSTED" if exhausted else "FAILED"
             observation["error"] = "TimeoutError" if exhausted else type(exc).__name__
@@ -514,7 +514,7 @@ def _observe_retention(repo, report, previous, protected, removed_sequences, dea
 
 
 def prune_expired(repo, policy: RetentionPolicy, *, apply=False, receipt=None, now=None, clock=monotonic, _continuation=None, _completed=None):
-    """Fair, resumable bounded passes; a preview never writes cursors or reports."""
+    """공평하게 처리하는 재개 가능한 제한 작업이며 미리보기는 커서나 보고서를 쓰지 않는다."""
     now = utc(now or datetime.now(timezone.utc))
     if type(apply) is not bool or repo.backend != "mysql" or repo.config.environment != "PAPER_LOCAL":
         raise ValueError("자료 정리는 MySQL PAPER_LOCAL에서만 지원합니다.")
@@ -563,8 +563,8 @@ def prune_expired(repo, policy: RetentionPolicy, *, apply=False, receipt=None, n
                 "scanned": 0, "eligible": 0, "deleted": 0, "protected": 0, "complete": kind in completed}
             if _continuation is not None and kind in _continuation.read_sizes:
                 report['tables'][kind]['payload_batch_size'] = _continuation.read_sizes[kind]
-        # Protect shutdown against unexpected lock contention. This connection is
-        # dedicated to maintenance; the engine uses another connection/lease.
+        # 예기치 않은 잠금 경합으로 종료가 막히지 않도록 보호한다. 이 연결은
+        # 유지보수 전용이며 엔진은 별도의 연결과 잠금 임대를 사용한다.
         previous_wait = repo._execute("SELECT @@SESSION.innodb_lock_wait_timeout", fetch="one")[0]
         if apply:
             repo._execute("SET SESSION innodb_lock_wait_timeout=2")
@@ -583,9 +583,9 @@ def prune_expired(repo, policy: RetentionPolicy, *, apply=False, receipt=None, n
                 limit = min(policy.batch_size, table.get("key_batch_size", policy.batch_size),
                             policy.max_rows - report["scanned"])
                 try:
-                    # Read an index-only page before touching large JSON bodies.
-                    # LIMIT on a projection/filesort can otherwise read the whole
-                    # replay table even though the client receives only 200 rows.
+                    # 큰 JSON 본문을 읽기 전에 인덱스만 사용하는 페이지를 읽는다.
+                    # 그렇지 않으면 투영/filesort에 LIMIT를 적용해도 클라이언트가 받는 행은
+                    # 200개뿐인데 전체 재생 테이블을 읽을 수 있다.
                     table["read_phase"] = "KEYS"
                     table.pop("read_batch", None)
                     while True:
@@ -626,8 +626,8 @@ def prune_expired(repo, policy: RetentionPolicy, *, apply=False, receipt=None, n
                             from .mysql_repository import MySQLRepositoryError
                             if _continuation is None or not isinstance(exc, MySQLRepositoryError) or exc.code != 3024:
                                 raise
-                            # Keep only whole, verified sub-batches before the
-                            # failed row. Never advance across a missing record.
+                            # 실패한 행 앞에 있는 완전히 검증된 하위 묶음만 유지한다.
+                            # 누락된 기록을 넘어 커서를 진행하지 않는다.
                             table["error"] = {"code": 3024, "phase": table["read_phase"], "message": "자료 조회 시간 초과"}
                             page_error = True
                             break
@@ -646,12 +646,12 @@ def prune_expired(repo, policy: RetentionPolicy, *, apply=False, receipt=None, n
                     from .mysql_repository import MySQLRepositoryError
                     if not isinstance(exc, MySQLRepositoryError) or exc.code != 3024:
                         raise
-                    # Keep the last committed cursor; a timeout never means an
-                    # empty table or authorizes deletion of a partial page.
+                    # 마지막으로 커밋한 커서를 유지한다. 시간 초과는 빈 테이블을 뜻하지
+                    # 않으며 부분 페이지의 삭제를 허용하는 근거도 아니다.
                     table["error"] = {"code": 3024, "phase": table["read_phase"], "message": "자료 조회 시간 초과"}
                     pending.insert(0, (kind, age, condition))
                     break
-                # A slow SELECT must not authorize writes after the budget expired.
+                # 느린 SELECT가 예산 만료 후의 쓰기를 허용하는 근거가 되어서는 안 된다.
                 if clock() >= deadline:
                     pending.append((kind, age, condition))
                     break
@@ -664,9 +664,9 @@ def prune_expired(repo, policy: RetentionPolicy, *, apply=False, receipt=None, n
                 removed = 0
                 if apply and selected:
                     placeholders = ",".join("%s" for _ in selected)
-                    # The replay tombstone and deletion commit together. A
-                    # partially retained run must never pass as a full replay.
-                    # Includes the deletion, replay marker and transaction commit.
+                    # 재생 삭제 표식과 삭제를 함께 커밋한다. 일부만 보존된 실행 기록을
+                    # 완전한 재생으로 간주해서는 안 된다.
+                    # 삭제, 재생 표식과 트랜잭션 커밋을 포함한다.
                     with _stage_timing(table, "DELETE"), repo.transaction():
                         from . import retention_metadata
                         if retention_metadata.supports(repo, kind):
@@ -694,8 +694,8 @@ def prune_expired(repo, policy: RetentionPolicy, *, apply=False, receipt=None, n
                     positions[kind] = [rows[-1][1].replace(tzinfo=timezone.utc).isoformat(), rows[-1][0]]
                     pending.append((kind, age, condition))
                 if apply:
-                    # Delete first, then checkpoint: interruption may re-scan but
-                    # cannot skip an undeleted batch. Every batch commits alone.
+                    # 먼저 삭제하고 체크포인트를 기록한다. 중단 시 재검사는 가능하지만
+                    # 삭제하지 않은 묶음을 건너뛸 수는 없다. 각 묶음은 개별적으로 커밋한다.
                     with _stage_timing(table, "CHECKPOINT"):
                         repo.set_control(CURSORS, {"policy": identity, "positions": positions,
                             "next_kind": pending[0][0] if pending else None})
@@ -707,8 +707,8 @@ def prune_expired(repo, policy: RetentionPolicy, *, apply=False, receipt=None, n
             if _continuation is None:
                 _observe_retention(repo, report, previous, protected, removed_sequences, deadline, clock, now)
             else:
-                # Continuous coverage is stronger than repeatedly sampling the
-                # same large JSON for optional backlog/generation statistics.
+                # 전체 범위를 연속해서 확인하는 것은 선택적인 대기량/생성량 통계를 위해
+                # 동일한 큰 JSON을 반복 표본 추출하는 것보다 확실한 검증이다.
                 report["observability"] = {"backlog_status": "UNKNOWN", "attention": "UNKNOWN",
                     "stop_reason": "QUERY_TIMEOUT" if report["errors"] else
                                    "PASS_COMPLETE" if not pending else "TIME_LIMIT"}

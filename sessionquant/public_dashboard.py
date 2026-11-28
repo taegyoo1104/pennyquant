@@ -1,11 +1,11 @@
-"""Isolated, immutable viewer process. It has no admin identity or trading API credentials."""
+"""격리된 조회 전용 프로세스. 관리자 신원과 매매 API 인증정보를 갖지 않는다."""
 import os
 from pathlib import Path
 import sys
 
 
 def launch():
-    # Do not allow a forwarded header, query parameter, password, or env overlay to elevate this process.
+    # 전달 헤더·쿼리 매개변수·비밀번호·환경변수 덮어쓰기로 이 프로세스의 권한을 높이지 않는다.
     os.environ.update(SQ_DASHBOARD_ACCESS='viewer', SQ_DASHBOARD_READ_ONLY='1',
                       SQ_DB_BACKEND='mysql', SQ_ENVIRONMENT='PAPER_LOCAL')
     os.environ.pop('SQ_DASHBOARD_ADMIN_HASH', None)

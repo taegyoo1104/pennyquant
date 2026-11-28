@@ -13,11 +13,11 @@ QUALITY_KEY = 'market_data_quality_v1'
 
 @timed('bar_quality')
 def bar_quality(bars, symbol, now, *, through=None):
-    """Check coverage through a closed input boundary, keeping live-minute freshness.
+    """확정된 입력 경계까지 자료 확보율을 확인하면서 실시간 분봉의 신선도 검사를 유지한다.
 
-    The strategy uses a closed five-minute candle. A newly closed minute after
-    that candle is a collection concern, not a hole in the strategy's inputs.
-    Its receipt must nevertheless remain within the existing 90-second limit.
+    전략은 확정된 5분봉을 사용한다. 해당 봉 이후에 새로 확정된 분봉은 수집 관점의
+    문제이며 전략 입력의 공백이 아니다. 다만 그 수신 시각은 기존의 90초 제한을
+    계속 충족해야 한다.
     """
     now = utc(now)
     bounds = session_bounds(now)
@@ -51,8 +51,8 @@ def bar_quality(bars, symbol, now, *, through=None):
     from .candle_revisions import conflict_details
     conflict_times = conflict_details(raw, now)
     conflicts = len(conflict_times)
-    # The coverage cutoff must not make a stale feed look fresh. Conversely,
-    # a later valid minute may prove freshness without entering a 5m signal.
+    # 확보율 기준 시각 때문에 오래된 피드가 신선해 보이면 안 된다. 반대로 이후의
+    # 유효한 분봉은 5분 신호에 포함되지 않아도 신선도를 입증할 수 있다.
     last = available[-1] if available else None
     covered = [b for b in available if b.timestamp <= cutoff]
     five, fifteen = _aggregate_available(covered,5,cutoff,bounds), _aggregate_available(covered,15,cutoff,bounds)

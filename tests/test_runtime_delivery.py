@@ -1,4 +1,4 @@
-"""Receipt order must not lose delayed market inputs or invent fresh quotes."""
+"""수신 순서 때문에 지연된 시장 입력을 잃거나 최신 호가를 만들어 내면 안 된다."""
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
@@ -15,7 +15,7 @@ from test_realtime_paper import observed, listing, NOW  # noqa: F401
 
 
 def pending_inputs(observed, kind):
-    """Quote is delivered first while an already received input is still queued."""
+    """이미 받은 입력이 대기열에 남아 있는 동안 호가가 먼저 전달된다."""
     first_at = NOW + timedelta(seconds=1)
     tail = next(row for row in observed.rows if row['kind'] == 'bar'
                 and row['data']['symbol'] == 'AAPL'
@@ -50,7 +50,7 @@ def test_delayed_inputs_reach_actual_paper_strategy_without_waiting_for_next_quo
     if delayed.bars:
         actual = next(bar for bar in observed.engine.market.bars['AAPL'] if bar.timestamp == NOW)
         assert actual.received_at == delayed.bars[0].received_at
-    # A bar/listing update can submit an order but cannot fill it using the old quote.
+    # 봉·상장 정보 갱신으로 주문을 제출할 수는 있어도 이전 호가로 체결할 수는 없다.
     assert not observed.engine.broker.fills
     next_at = now + timedelta(seconds=1)
     quote = replace(observed.engine.market.quotes['AAPL'], timestamp=next_at, received_at=next_at)

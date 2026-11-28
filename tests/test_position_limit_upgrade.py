@@ -1,4 +1,4 @@
-"""The existing ledger is retained; only an offline, flat approved profile can change."""
+"""기존 원장을 유지하며, 오프라인이고 보유 포지션이 없는 승인된 프로필만 변경할 수 있다."""
 from contextlib import closing
 from copy import deepcopy
 from dataclasses import replace

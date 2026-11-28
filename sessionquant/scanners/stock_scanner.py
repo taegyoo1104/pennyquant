@@ -1,4 +1,4 @@
-"""Stateless, fail-closed scanner using same-time historical relative volume."""
+"""동일 시점의 과거 상대 거래량을 사용하며 검증 실패 시 차단하는 무상태 스캐너."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -53,6 +53,6 @@ def scan(snapshot: StockSnapshot, now: datetime, settings: Settings) -> tuple[bo
 
 
 def rank_candidates(snapshots: list[StockSnapshot], now: datetime, settings: Settings) -> list[StockSnapshot]:
-    """Select at most max_candidates; stable ordering keeps subscriptions bounded."""
+    """최대 max_candidates개를 선택하며 안정적인 정렬로 구독 수를 제한한다."""
     passed = [snapshot for snapshot in snapshots if scan(snapshot, now, settings)[0]]
     return sorted(passed, key=lambda item: (-item.dollar_volume, item.quote.symbol))[:settings.max_candidates]

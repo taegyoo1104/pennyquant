@@ -1,4 +1,4 @@
-"""One-command launcher for an observed-price monitor and local dashboard."""
+"""관측 가격 모니터와 로컬 대시보드를 명령 하나로 실행한다."""
 from __future__ import annotations
 
 import asyncio

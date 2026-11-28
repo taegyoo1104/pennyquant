@@ -1,9 +1,9 @@
-"""Deterministic whole-share paper execution with durable, replay-safe state.
+"""영속적이며 재처리에 안전한 상태를 갖춘 결정론적 정수 주식 모의 체결.
 
-This is a quote/depth estimate, not an exchange matching engine. Stops are local
-triggers producing limits; a gap or halt can leave them unfilled. A quote used to
-create an order can never fill that order. The caller persists export_state()
-atomically with its event records after each event.
+호가·잔량 기반 추정이며 거래소 매칭 엔진이 아니다. 손절은 지정가 주문을 만드는
+로컬 발동 조건이므로 갭이나 거래 정지로 미체결될 수 있다. 주문 생성에 사용한
+호가로는 해당 주문을 체결할 수 없다. 호출자는 이벤트마다 export_state()를
+해당 이벤트 기록과 함께 원자적으로 영속 저장한다.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ class PaperOrderManager:
     def __init__(self, settings: Settings, account: Account, repository=None, *, on_alert=None):
         self.settings = settings
         self.account = account
-        self.repository = repository  # caller owns transaction boundaries
+        self.repository = repository  # 트랜잭션 경계는 호출자가 관리한다.
         self.risk = RiskManager(settings)
         self.costs = FeeSchedule(settings)
         self.on_alert = on_alert
@@ -62,8 +62,8 @@ class PaperOrderManager:
     def halt(self, reason: str) -> None:
         newly_halted = reason not in self.halt_reasons
         self.halt_reasons.add(reason)
-        # Cancelling known resting buys also prevents new fills after the stop.
-        # UNKNOWN cannot safely be cancelled without reconciliation.
+        # 확인된 대기 매수를 취소하여 중단 후 새로운 체결도 막는다.
+        # UNKNOWN 상태는 대사 없이 안전하게 취소할 수 없다.
         for order in self.orders.values():
             if order.side == "buy" and order.status in KNOWN_ACTIVE:
                 order.status = OrderStatus.CANCELLED
@@ -91,7 +91,7 @@ class PaperOrderManager:
                     try:
                         self.on_alert(dict(alert))
                     except Exception:
-                        # Delivery failure cannot undo the already-latched risk halt.
+                        # 전송에 실패해도 이미 설정된 위험 중단 상태를 해제할 수 없다.
                         if self.repository:
                             self.repository.log("ERROR", "Risk notification delivery failed; entries remain halted")
 
@@ -114,14 +114,14 @@ class PaperOrderManager:
             if not _calendar(utc(now).astimezone(NY).year).is_session(day):
                 return
         except (ValueError, TypeError, ImportError, KeyError, OverflowError):
-            return  # A missing calendar must not reset a latched daily halt.
+            return  # 달력이 없다고 이미 설정된 일일 중단 상태를 초기화해서는 안 된다.
         self._day = day
         self.account.day_start_equity = self.account.equity
         self.account.realized_pnl = 0.0
         self.account.entries_today = 0
         self.account.consecutive_losses = 0
         self.halt_reasons.difference_update(DAILY_HALTS)
-        # Orders in this MVP are DAY orders, with no overnight resting entry.
+        # 이 MVP의 주문은 DAY 주문이며 진입 대기 주문을 다음 날로 넘기지 않는다.
         for order in self.orders.values():
             if order.status in KNOWN_ACTIVE:
                 order.status = OrderStatus.CANCELLED
@@ -159,7 +159,7 @@ class PaperOrderManager:
                       now, OrderStatus.OPEN, strategy=signal.strategy, reason=signal.reason)
         self.orders[client_id] = order
         self._signal_fingerprints[signal.id] = self._fingerprint(signal)
-        # Accepted entries consume the daily limit even if they expire unfilled.
+        # 승인된 진입은 미체결로 만료되어도 일일 한도를 사용한다.
         self.account.entries_today += 1
         self._refresh_reservations()
         self.last_rejection = None
@@ -209,14 +209,14 @@ class PaperOrderManager:
         if not self._valid_quote(quote, now):
             return []
         self._latest_quotes[quote.symbol] = quote
-        # A fresh adverse quote must trip daily risk before any pending entry
-        # can fill, including a remainder for an already partially held stock.
+        # 새로운 불리한 호가는 대기 중인 진입 주문이 체결되기 전에 일일 위험 차단을
+        # 발동해야 한다. 이미 일부를 보유한 종목의 미체결 잔량도 포함한다.
         self.mark_to_market(self._latest_quotes)
-        # Same market timestamp is one depth budget, even after reconnect/replay.
+        # 재연결·재처리 후에도 같은 시장 시각의 호가는 하나의 잔량 예산을 공유한다.
         key = quote.symbol + "|" + utc(quote.timestamp).isoformat()
-        # Older market timestamps are rejected by _valid_quote. Only the newest
-        # budget per symbol can ever be reused, so retaining older ticks would
-        # grow every persisted engine snapshot throughout a live session.
+        # _valid_quote는 오래된 시장 시각을 거부한다. 종목별 최신 잔량 예산만
+        # 재사용할 수 있으므로 과거 틱을 보관하면 실시간 세션 동안
+        # 영속 저장하는 모든 엔진 스냅샷의 크기가 계속 커진다.
         self._quote_liquidity = {
             saved_key: budget for saved_key, budget in self._quote_liquidity.items()
             if saved_key.rsplit("|", 1)[0] != quote.symbol or saved_key == key
@@ -230,7 +230,7 @@ class PaperOrderManager:
         for order in sorted(self.orders.values(), key=lambda o: (o.created_at, o.client_id)):
             if order.symbol != quote.symbol or order.status not in KNOWN_ACTIVE:
                 continue
-            # Strictly later market AND receipt event, not merely later wall time.
+            # 단순히 현재 시각이 늦은 것이 아니라 시장 시각과 수신 이벤트가 모두 더 늦어야 한다.
             if utc(quote.timestamp) <= utc(order.created_at) or utc(quote.received_at) <= utc(order.created_at):
                 continue
             if order.side == "buy":
@@ -361,7 +361,7 @@ class PaperOrderManager:
             self.halt("consecutive_losses")
 
     def request_exit(self, symbol: str, reason: str, now: datetime, *, profitable_only: bool = False) -> bool:
-        """Persist a position-bound request; only fresh quotes can dispatch it."""
+        """포지션에 연결된 요청을 영속 저장하며 최신 호가가 있을 때만 전송한다."""
         now = utc(now)
         position = self.account.positions.get(symbol)
         if not self.settings.early_exit_enabled or position is None or now < utc(position.opened_at):
@@ -408,7 +408,7 @@ class PaperOrderManager:
                   else protected["reason"] if protected else None)
         for order in list(self.orders.values()):
             if order.symbol == quote.symbol and order.side == "sell" and order.status in ACTIVE:
-                # A higher-priced target must not trap a new protective exit.
+                # 더 높은 목표가가 새 보호 목적 청산을 가로막아서는 안 된다.
                 if (reason in {"stop_loss", "adverse_news_risk_exit", "bearish_profit_exit"}
                         and order.reason == "take_profit" and order.status in KNOWN_ACTIVE):
                     self.cancel(order.client_id, now)
@@ -416,7 +416,7 @@ class PaperOrderManager:
                     return order
         if reason is None:
             return None
-        # Prevent an unfilled remainder from reopening exposure after exit.
+        # 미체결 잔량으로 청산 후 위험 노출이 다시 생기지 않게 한다.
         for order in self.orders.values():
             if order.symbol == quote.symbol and order.side == "buy" and order.status in KNOWN_ACTIVE:
                 self.cancel(order.client_id, now)

@@ -15,7 +15,7 @@ REFERENCES = {
     'SPY':('INDEX','S&P 500 ETF'), 'QQQ':('INDEX','나스닥 100 ETF'),
     'SOXX':('SEMICONDUCTOR_ETF','미국 반도체 ETF·SOX 지수 아님'),
 }
-# Optional display ETFs must not expand the legacy risk filter or default reads.
+# 선택적 표시용 ETF로 기존 위험 필터나 기본 조회 범위를 확대해서는 안 된다.
 DEFAULT_REFERENCE_SYMBOLS = ('SHY', 'IEF', 'TLT', 'USO', 'SPY', 'QQQ')
 REFERENCE_SYMBOLS = frozenset(REFERENCES)
 SOURCE = 'toss:market_reference:v1.2.28'
@@ -108,8 +108,8 @@ def observation(symbol,stream,values,event_at,received_at,ingested_at,*,proof=No
     revision_data = {'symbol':symbol,'stream':stream,'event_at':stamp,'values':normalized,'currency':currency,'error':error}
     if stream == 'daily':
         from .daily import completed
-        # An unchanged final close must be a new observation when the previous
-        # identical price was collected while that trading day was still open.
+        # 동일한 가격의 이전 관측을 해당 거래일 장중에 수집했다면
+        # 변동 없는 확정 종가도 새 관측으로 기록해야 한다.
         body['daily_complete'] = completed(body)
         revision_data['daily_complete'] = body['daily_complete']
     revision = identity(revision_data)

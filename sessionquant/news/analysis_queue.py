@@ -1,4 +1,4 @@
-"""Persistent, bounded references to collected news; paid work only in regular hours."""
+"""수집한 뉴스의 참조를 제한된 범위로 영속 저장하며 유료 작업은 정규장에만 수행한다."""
 from dataclasses import fields
 from datetime import timedelta
 import re
@@ -48,7 +48,7 @@ class NewsAnalysisQueue:
                     counts['expired'] = counts.get('expired', 0) + 1
             state['done'] = {k: v for k, v in state['done'].items() if utc(v) > now}
             operation(state)
-            # References only: no article bodies or unbounded audit history in controls.
+            # 참조만 저장한다. 제어 설정에 기사 본문이나 무제한 감사 이력을 넣지 않는다.
             state['done'] = dict(sorted(state['done'].items(), key=lambda x: x[1], reverse=True)[:MAX_DONE])
             state['updated_at'] = now.isoformat()
             return state
@@ -56,9 +56,9 @@ class NewsAnalysisQueue:
 
     def enqueue(self, receipt, *, kind, ticker='', primary=False, now, fingerprint_raw=None):
         raw = fingerprint_raw or receipt['raw']
-        # Conservative syndication dedupe: identical text after whitespace/case
-        # normalization, same publication date and same analysis target. Revisions
-        # or opposite claims remain separate; no LLM is used for deduplication.
+        # 보수적인 기사 재배포 중복 제거: 공백·대소문자를 정규화한 본문이 같고
+        # 게시일과 분석 대상도 같아야 한다. 수정본이나
+        # 상반된 주장은 별개로 유지하며 중복 제거에 LLM을 사용하지 않는다.
         normalize = lambda value: re.sub(r'\s+', ' ', value).strip().casefold()
         published = utc(raw['published_at'])
         key = stable_hash([kind, ticker, primary, published.date().isoformat(),
@@ -92,7 +92,7 @@ class NewsAnalysisQueue:
         cls = NewsEvent if item['kind'] == 'company' else MacroArticle
         value = {f.name: raw[f.name] for f in fields(cls) if f.name in raw}
         if cls is MacroArticle and raw.get('discovery_source') == 'gdelt':
-            value.setdefault('body', '')  # publisher text is re-fetched, not retained
+            value.setdefault('body', '')  # 발행사 원문은 보관하지 않고 다시 가져온다.
         for name in ('published_at', 'received_at', 'first_available_at'):
             if value.get(name):
                 value[name] = utc(value[name])
@@ -121,7 +121,7 @@ class NewsAnalysisQueue:
             ready = [(k, v) for k, v in state['items'].items()
                      if not v.get('retry_at') or utc(v['retry_at']) <= now]
             for key, item in sorted(ready, key=rank)[:BATCH_SIZE]:
-                # Persist the retry delay before the request, including across crashes.
+                # 장애 후에도 유지되도록 요청 전에 재시도 대기 시간을 영속 저장한다.
                 item['retry_at'] = (now + timedelta(minutes=15)).isoformat()
                 chosen.append((key, dict(item)))
             if chosen:

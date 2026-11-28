@@ -247,7 +247,7 @@ def test_holding_return_uses_remaining_cost_including_buy_fee():
     data.tables['quote_snapshots'][0]['bid'] = '210'
     row = build_view(data, now)['positions'][0]
     assert row['평가 손익'] == '$0.98' and row['평가 수익률'] == '+4.90%'
-    # Expired prices and invalid/zero acquisition costs cannot invent a return.
+    # 만료된 가격과 유효하지 않거나 0인 취득 원가로 수익률을 만들어 내면 안 된다.
     data.tables['quote_snapshots'][0]['timestamp'] = '2026-11-19T15:58:00Z'
     assert build_view(data, now)['positions'][0]['평가 수익률'] == '—'
     data.tables['quote_snapshots'][0]['timestamp'] = now.isoformat()

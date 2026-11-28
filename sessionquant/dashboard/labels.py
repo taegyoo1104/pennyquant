@@ -143,7 +143,7 @@ LABELS = {
     'spy_prices_missing':'시장(SPY) 현재가 미수신','spy_second_price_missing':'시장(SPY) 비교 가격 1회 부족',
     'turnover_missing':'거래대금 미확인','observation_stale_or_future':'관찰 자료 지연·미래 시각',
     'observation_window_mismatch':'종목·시장 관측 구간 불일치',
-    # Scanner/selection codes are persisted before the strategy can run.
+    # 전략을 실행하기 전에 스캐너·선정 코드를 저장한다.
     'universe_unknown_stale_or_nonmember':'종목 목록 미확인·만료 또는 대상 밖',
     'instrument_symbol_mismatch':'종목 정보의 티커 불일치',
     'instrument_eligibility_unknown':'종목 거래 조건 미수신',

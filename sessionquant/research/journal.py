@@ -44,7 +44,7 @@ def append(repo, kind, data, *, available_at=None):
     if state.get('active') is not True: return None
     policy = StoragePolicy(**state.get('auxiliary_storage',{}))
     if policy.bounded and kind not in {'recording_start','recording_stop','engine_batch'}:
-        return None  # Primary tables/controls already retain the operational data.
+        return None  # 기본 테이블/제어 정보에 이미 운영 데이터가 보존되어 있다.
     ingested = clock()
     payload = clean(serialize(data))
     available = utc(available_at or ingested)
@@ -140,8 +140,8 @@ def frame(engine, events, now, *, manual_halt):
         'operator_exits': {symbol: item['reason'] for symbol, item in engine.broker.exit_intents.items()
             if item['reason'] in {'manual_market_sell', 'operator_stop_all'}}}
     if policy.bounded:
-        # Full selected rows already exist in the latest view and order-linked
-        # archive. Keep only identity/expiry here, not another large copy.
+        # 선택한 행 전체는 이미 최신 뷰와 주문 연결 보관소에 있다.
+        # 여기에는 큰 복사본 대신 식별 정보와 만료 시각만 남긴다.
         selection = payload['portfolio_selection']
         if selection:
             payload['portfolio_selection'] = {'id':selection['id'], 'rows':[

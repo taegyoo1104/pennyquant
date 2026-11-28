@@ -1,4 +1,4 @@
-# Independent of the engine/inspection app. Never include app.env here.
+# 엔진 및 점검 앱과 독립적이다. 여기에 app.env를 포함하지 않는다.
 name: sessionquant-public
 services:
   viewer:

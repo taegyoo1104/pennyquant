@@ -1,6 +1,6 @@
--- MySQL 8, SELECT only. Replace every REPLACE_WITH_PAPER_NAMESPACE with the
--- exact namespace returned by db-stats. No USE, SET, migration or cleanup runs here.
--- JSON timestamps retain their original explicit UTC offset; no local-time inference.
+-- MySQL 8의 SELECT만 사용한다. 모든 REPLACE_WITH_PAPER_NAMESPACE를 db-stats가 반환한
+-- 정확한 네임스페이스로 바꾼다. USE, SET, 마이그레이션 또는 정리 작업은 실행하지 않는다.
+-- JSON 타임스탬프에 명시된 원래 UTC 오프셋을 유지하며 로컬 시간을 추정하지 않는다.
 
 SELECT 'news_ingestions' AS journal, COUNT(*) AS records FROM pq_news_ingestions
 WHERE namespace = 'REPLACE_WITH_PAPER_NAMESPACE'

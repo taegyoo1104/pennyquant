@@ -34,7 +34,7 @@ def test_transient_quote_failure_keeps_order_but_never_fills_until_valid_stream_
         offer(feed, replace(old, bid=old.bid+1, ask=old.ask+1, received_at=clock.now))
     elif fault == 'engine_ahead':
         offer(feed, replace(quote, timestamp=clock.now-timedelta(seconds=1), received_at=clock.now))
-    # A fresh REST risk snapshot alone must not unlock a websocket buy.
+    # 최신 REST 위험 스냅샷만으로 웹소켓 매수를 허용해서는 안 된다.
     engine.apply_batch([{'kind': 'quote', 'data': jsonable(replace(quote, timestamp=clock.now,
                                                               received_at=clock.now))}], clock.now)
     assert engine.broker.get_open_orders() == [order] and not engine.broker.fills

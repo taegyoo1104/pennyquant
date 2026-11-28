@@ -103,7 +103,7 @@ class MarketEngine:
                 return
             if quote.timestamp == previous.timestamp:
                 if self._book_signature(quote) == self._book_signature(previous):
-                    # A repeated book does not renew its original receipt time.
+                    # 반복된 호가장은 원래의 수신 시각을 갱신하지 않는다.
                     return
                 self._invalidate_quote(quote)
                 return
@@ -160,7 +160,7 @@ class MarketEngine:
 
     @contextmanager
     def evaluation_scope(self):
-        """Share benchmark work only within one serialized engine transaction."""
+        """직렬화된 엔진 트랜잭션 하나 안에서만 벤치마크 계산을 공유한다."""
         previous, self._regime_cache = self._regime_cache, {}
         previous_quotes = self._quote_scope
         self._quote_scope = {} if previous_quotes is None else previous_quotes

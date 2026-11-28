@@ -1,4 +1,4 @@
-"""Alpaca news only; no Alpaca brokerage account or trading operations."""
+"""Alpaca 뉴스 전용이며 Alpaca 증권 계좌나 매매 작업을 사용하지 않는다."""
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def _stock_symbols(symbols) -> tuple[str, ...]:
-    """Keep exact supported tags; provider tags need not all be stock tickers."""
+    """지원되는 태그를 정확히 보존한다. 공급자 태그가 모두 종목 티커인 것은 아니다."""
     if not isinstance(symbols, list):
         raise DataQualityError("Alpaca news requires a symbol array (field: symbols)")
     result: dict[str, None] = {}
@@ -29,8 +29,8 @@ def _stock_symbols(symbols) -> tuple[str, ...]:
         try:
             symbol_valid(symbol)
         except ValueError:
-            # This also omits null/metadata tags. Never stringify them, strip
-            # punctuation or infer stock aliases from provider tags.
+            # null·메타데이터 태그도 제외한다. 이를 문자열로 바꾸거나
+            # 문장부호를 제거하거나 공급자 태그에서 종목 별칭을 추정하지 않는다.
             omitted += 1
             continue
         result[symbol] = None
@@ -43,7 +43,7 @@ def _stock_symbols(symbols) -> tuple[str, ...]:
 
 
 def parse_news(item: dict, received_at, *, real_time: bool = False) -> NewsEvent:
-    # Fixed field diagnostics must not echo provider values, article bodies or keys.
+    # 고정 필드 진단에 공급자 값·기사 본문·키를 그대로 노출하지 않는다.
     if not isinstance(item, dict):
         raise DataQualityError("Alpaca news item must be an object (field: news[])")
     if not isinstance(item.get("id"), (str, int)) or isinstance(item.get("id"), bool) or not str(item["id"]).strip():
@@ -90,7 +90,7 @@ class AlpacaNewsClient:
         return {"APCA-API-KEY-ID": self._key, "APCA-API-SECRET-KEY": self._secret}
 
     def _new(self, item: dict) -> bool:
-        # Article updates preserve first receipt; root's DB keeps stable article id.
+        # 기사를 갱신해도 최초 수신 시각을 보존하며 루트의 DB는 기사 ID를 안정적으로 유지한다.
         identity = (str(item["id"]), item.get("updated_at", item.get("created_at")))
         if identity in self._seen:
             return False
@@ -101,7 +101,7 @@ class AlpacaNewsClient:
 
     async def fetch(self, symbols: list[str] | None, *, start=None, end=None,
                     max_pages: int = 10, skip_invalid=False) -> list[NewsEvent]:
-        headers = self._headers()  # Validate credentials before opening a request.
+        headers = self._headers()  # 요청을 시작하기 전에 인증정보를 검증한다.
         if not 1 <= max_pages <= 100:
             raise ValueError("max_pages must be 1..100")
         captured=now_utc()
@@ -138,8 +138,8 @@ class AlpacaNewsClient:
                     self.intake_errors.append({'raw':{key:item.get(key) for key in ('id','headline','created_at','symbols','source','url')} if isinstance(item,dict) else {},
                         'received_at':received.isoformat(),'skip_reason':'invalid_timestamp_or_article'})
                     continue
-                # Commit deduplication only when the whole fetch can be returned.
-                # A later bad item/page must not consume earlier unwritten articles.
+                # 전체 조회 결과를 반환할 수 있을 때만 중복 제거 상태를 확정한다.
+                # 뒤쪽의 잘못된 항목·페이지 때문에 앞쪽의 미저장 기사가 소진되어서는 안 된다.
                 result.append((item, article))
             if not token or token in tokens:
                 break
@@ -157,7 +157,7 @@ class AlpacaNewsClient:
                            ping_interval=20, ping_timeout=20, max_size=2**20) as ws:
             authenticated = False
             subscribed = False
-            # Official header authentication produces connected/authenticated frames.
+            # 공식 헤더 인증은 connected/authenticated 프레임을 생성한다.
             async for raw in ws:
                 messages = json.loads(raw)
                 if not isinstance(messages, list):

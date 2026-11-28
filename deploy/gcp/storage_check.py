@@ -1,4 +1,4 @@
-"""Check actual DB/backup filesystems; thresholds do not guarantee an unlimited dump fits."""
+"""실제 DB 및 백업 파일시스템을 확인한다. 임계값을 충족해도 무제한 크기의 덤프를 수용할 수 있다고 보장하지 않는다."""
 import argparse
 import os
 from pathlib import Path

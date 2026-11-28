@@ -1,4 +1,4 @@
-"""Opt-in isolated MySQL 8.4 purge/restart/restore regression. Never uses production data."""
+"""명시적으로 활성화하는 격리된 MySQL 8.4 삭제/재시작/복원 회귀 검증이며 운영 데이터는 사용하지 않는다."""
 import os
 import pytest
 
@@ -35,8 +35,8 @@ def test_mysql_binlog_cleanup_disable_and_compressed_restore():
         start('--skip-log-bin')
         assert sql('SELECT @@GLOBAL.log_bin').strip()=='0'
         dump=run('docker','exec',name,'sh','-c','MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -u root --single-transaction --quick --no-tablespaces --set-gtid-purged=OFF sessionquant')
-        # The replacement packager keeps compatibility with existing logical
-        # restore paths, including a real MySQL dump and restored table values.
+        # 대체 패키저는 실제 MySQL 덤프와 복원된 테이블 값을 포함해
+        # 기존 논리적 복원 경로와의 호환성을 유지한다.
         with tempfile.TemporaryDirectory() as work:
             work=Path(work);database=work/'database.sql.gz';database.write_bytes(gzip.compress(dump))
             app=work/'app';app.mkdir();(app/'state.json').write_text('{"fixture":true}')

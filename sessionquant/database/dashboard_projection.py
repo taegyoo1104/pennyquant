@@ -1,4 +1,4 @@
-"""Read only dashboard fields from recovery JSON; never truncate financial strings."""
+"""복구 JSON에서 대시보드 필드만 읽으며 금융 문자열은 절대 잘라내지 않는다."""
 import json
 
 
@@ -26,10 +26,10 @@ def fields(schema, prefix=()):
 
 
 def expression(schema, backend):
-    """Type tags distinguish a missing key from an explicit JSON null/false."""
+    """타입 태그로 누락된 키와 명시적인 JSON null/false를 구분한다."""
     rows = []
     for path, container in fields(schema):
-        # Paths come only from the fixed schemas above, never user input.
+        # 경로는 위의 고정 스키마에서만 가져오며 사용자 입력은 사용하지 않는다.
         target = '$.' + '.'.join(path)
         value = f"JSON_EXTRACT(payload,'{target}')"
         kind = f"JSON_TYPE({value})" if backend == 'mysql' else f"JSON_TYPE(payload,'{target}')"

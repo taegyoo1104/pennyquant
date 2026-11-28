@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on the recovery helper, against the detached OPERATING boot disk mounted rw.
+# 복구 보조 VM에서 분리 후 읽기/쓰기로 마운트한 운영 부팅 디스크를 대상으로 실행한다.
 set -Eeuo pipefail
 [[ $EUID == 0 && $# == 1 ]] || { echo '사용법: sudo bash offline_maintenance.sh 운영디스크마운트경로' >&2; exit 1; }
 root=$(realpath "$1")

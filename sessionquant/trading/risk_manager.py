@@ -1,4 +1,4 @@
-"""Fail-closed entry checks and whole-share sizing for the paper broker."""
+"""검증 실패 시 진입을 차단하는 모의 브로커의 진입 검사와 정수 주식 수량 산정."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -17,14 +17,14 @@ ALLOWED_EXCHANGES = {"NASDAQ", "NYSE", "AMEX", "NYSEAMERICAN", "NYSE AMERICAN", 
 
 @lru_cache(maxsize=8)
 def _calendar(year: int):
-    # Bound calendars explicitly: exchange_calendars' implicit current-date
-    # range must not silently invalidate old backtests or a future session.
+    # 달력 범위를 명시한다. exchange_calendars의 현재 날짜 기반 기본 범위가
+    # 과거 백테스트나 미래 거래일을 알림 없이 무효화해서는 안 된다.
     import exchange_calendars as xcals
     return xcals.get_calendar("XNYS", start=f"{year}-01-01", end=f"{year}-12-31")
 
 
 def is_regular_session(now: datetime) -> bool:
-    """Use XNYS holidays, DST and early closes; unavailable calendar => closed."""
+    """XNYS 휴일·서머타임·조기 폐장을 적용하며 달력을 사용할 수 없으면 휴장으로 처리한다."""
     try:
         moment = utc(now)
         day = moment.astimezone(NY).date()
@@ -37,7 +37,7 @@ def is_regular_session(now: datetime) -> bool:
 
 
 def buy_limit(ask: float, slippage_bps: float) -> float:
-    """Marketable penny-increment limit, capped by explicit entry sizing."""
+    """명시적 진입 수량 산정으로 상한을 제한한, 즉시 체결 가능한 1센트 단위 지정가."""
     value = Decimal(str(ask)) * (Decimal("1") + Decimal(str(slippage_bps)) / Decimal("10000"))
     return float(value.quantize(Decimal("0.01"), rounding=ROUND_CEILING))
 
@@ -95,8 +95,8 @@ class RiskManager:
         available = account.cash - account.reserved_cash
         limit = buy_limit(quote.ask, s.slippage_bps)
         fee = (s.fee_bps if s.fee_model == "legacy" else s.commission_buy_bps) / 10_000
-        # Stop distance plus round-trip fees, an extra adverse exit movement,
-        # and the observed spread. The limit already budgets entry slippage.
+        # 손절 폭에 왕복 수수료, 추가적인 불리한 청산 가격 변동,
+        # 관측 스프레드를 더한다. 지정가에는 이미 진입 슬리피지가 반영되어 있다.
         risk_per_share = limit * (s.stop_pct + 2 * fee + s.slippage_bps / 10_000) + quote.ask - quote.bid
         risk_budget = min(account.equity, account.day_start_equity) * s.risk_per_trade
         quantity = min(math.floor((available + 1e-10) / (limit * (1 + fee))), math.floor((risk_budget + 1e-10) / risk_per_share))

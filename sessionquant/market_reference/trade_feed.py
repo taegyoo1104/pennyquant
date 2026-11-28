@@ -1,8 +1,8 @@
-"""Display-only ETF trades. One receiver, bounded one-minute samples, no orders.
+"""표시 전용 ETF 체결 자료. 수신기는 하나이며 1분 표본의 범위를 제한하고 주문은 하지 않는다.
 
-Toss AsyncAPI 1.2.3 trade:us is lossy. These are received price samples, not
-complete trades, volume, candles or strategy inputs. A second connection keeps
-display reconnects separate from the existing trading orderbook connection.
+Toss AsyncAPI 1.2.3 trade:us에는 데이터 유실이 있다. 수신 가격 표본이며
+완전한 체결·거래량·봉 자료나 전략 입력이 아니다. 두 번째 연결을 사용하여
+화면 표시용 재연결을 기존 매매 호가장 연결과 분리한다.
 """
 import asyncio
 from collections import deque
@@ -25,7 +25,7 @@ LEGACY_SECOND_POINTS = 3601
 
 
 def session_samples(rows, now):
-    """One last trade per minute for the latest session, retained across weekends."""
+    """최근 거래일의 각 분 마지막 체결을 하나씩 보관하며 주말에도 유지한다."""
     result = []
     if not isinstance(rows, list):
         return result
@@ -70,7 +70,7 @@ def positive(value):
 
 
 def samples(rows, now):
-    """Validate a bounded persisted display history; never renew source timestamps."""
+    """범위를 제한해 영속 저장한 표시 이력을 검증하며 원본 시각을 갱신하지 않는다."""
     now = timestamp(now); bounds = session_bounds(now)
     result = []
     if not bounds or not isinstance(rows, list):
@@ -80,7 +80,7 @@ def samples(rows, now):
 
 
 def price_sample(row, now):
-    """A display price may be preopen; regular-session chart samples may not."""
+    """표시 가격에는 개장 전 가격을 허용하지만 정규장 차트 표본에는 허용하지 않는다."""
     try:
         now = timestamp(now)
         millis, price, segment = row
@@ -117,7 +117,7 @@ class BenchmarkTradeFeed:
         saved_points = saved.get('points') if isinstance(saved.get('points'),dict) else {}
         archived = saved.get('session_points') or saved_points
         self.session_points = {s:deque(session_samples(archived.get(s, []), now), maxlen=SESSION_POINTS) for s in symbols}
-        # One minute history serves both the live chart and the closed-session view.
+        # 1분 이력 하나를 실시간 차트와 종료된 거래일 화면에서 함께 사용한다.
         self.points = self.session_points
         saved_prices = saved.get('price_samples') if isinstance(saved.get('price_samples'),dict) else {}
         self.price_samples = {s:row for s in symbols if (row := price_sample(saved_prices.get(s),now))}
@@ -154,7 +154,7 @@ class BenchmarkTradeFeed:
             rows = self.points[symbol]
             prior = self.latest.get(symbol)
             last = self.price_samples.get(symbol) or (rows[-1] if rows else None)
-            # Across restart/reconnect the old source event cannot refresh the chart.
+            # 재시작·재연결 후에도 과거 원본 이벤트로 차트를 갱신할 수 없다.
             if last and (millis < last[0] or (millis == last[0] and
                     (last[2] != self.segment or str(price) == last[1]))):
                 self.counts['ignored'] += 1
@@ -169,8 +169,8 @@ class BenchmarkTradeFeed:
                     archive[-1] = row
                 else:
                     archive.append(row)
-            # Same-time trades can legitimately have different prices. Do not
-            # pretend that a repeated event timestamp is a new market instant.
+            # 같은 시각의 체결도 서로 다른 가격일 수 있다. 반복된 이벤트 시각을
+            # 새로운 시장 시점인 것처럼 취급하지 않는다.
             receipt = prior['received_at'] if prior and prior['at'] == millis else received.isoformat()
             self.latest[symbol] = {'at':millis,'price':str(price),'received_at':receipt,'segment':self.segment}
             self.counts['received'] += 1

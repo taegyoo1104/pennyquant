@@ -1,5 +1,5 @@
 #!/bin/bash
-# One connection/engine lease for the entire stopped-runtime maintenance window.
+# 실행 환경을 중지한 유지보수 기간 내내 연결 하나와 엔진 사용권 하나를 유지한다.
 set -Eeuo pipefail
 cd /opt/sessionquant
 [[ $# == 1 || ( $# == 2 && $2 == --nightly ) ]] || exit 1
@@ -7,8 +7,8 @@ sq_seconds=600
 if [[ ${2:-} == --nightly ]]; then sq_seconds=${SQ_MAINTENANCE_SECONDS:-2700}; fi
 [[ $sq_seconds =~ ^[0-9]+$ ]] && ((sq_seconds >= 1 && sq_seconds <= 21600)) || exit 1
 bash deploy/gcp/retention.sh "$1" "$sq_seconds"
-# The worker validates the fresh receipt once and keeps the lease until done.
-# No timestamp refresh, fresh backup loop, or unverified skipped row.
+# 작업 프로세스는 새 확인 기록을 한 번 검증하고 완료할 때까지 사용권을 유지한다.
+# 타임스탬프 갱신, 새 백업 반복, 검증 없이 행 건너뛰기를 하지 않는다.
 python3 - "${2:-}" <<'PY_REPORT'
 import json,sys
 with open('/var/lib/sessionquant/app/retention-last.json') as stream: r=json.load(stream)

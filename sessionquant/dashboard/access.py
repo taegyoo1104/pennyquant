@@ -1,4 +1,4 @@
-"""Server-side dashboard roles. Public mode is opt-in; no identity comes from URLs/headers."""
+"""서버에서 관리하는 대시보드 역할이다. 공개 모드는 명시적으로 활성화하며 URL이나 헤더로 신원을 판단하지 않는다."""
 import hashlib
 import hmac
 import logging
@@ -16,7 +16,7 @@ _SIGNING_KEY = secrets.token_bytes(32)
 
 
 def protected():
-    # Unknown configured values fail closed, instead of silently enabling local admin.
+    # 알 수 없는 설정값은 권한을 차단하며 로컬 관리자 권한을 자동으로 활성화하지 않는다.
     return os.environ.get('SQ_DASHBOARD_ACCESS', 'local') != 'local'
 
 
@@ -25,7 +25,7 @@ def shared_dashboard():
 
 
 def can_browse():
-    """Reading pages never grants permission to send commands or save settings."""
+    """페이지 조회만으로 명령 전송이나 설정 저장 권한을 부여하지 않는다."""
     return shared_dashboard() or is_admin()
 
 

@@ -126,7 +126,7 @@ def test_strategy_coverage_cutoff_does_not_weaken_latest_minute_freshness():
     rows = [replace(b,received_at=now) for b in minutes(through=THROUGH+timedelta(minutes=1))]
     report = bar_quality(rows,'TEST',now,through=THROUGH)
     assert report['status']=='COMPLETE' and report['expected_minutes']==5
-    assert report['age_seconds']==62  # freshness uses minute 6, coverage uses minute 5
+    assert report['age_seconds']==62  # 최신성은 6분 시점, 충족 범위는 5분 시점을 사용한다.
     assert report['last_closed_at']==(THROUGH+timedelta(minutes=1)).isoformat()
     assert bar_quality(rows,'TEST',now+timedelta(seconds=29),through=THROUGH)['status']=='INCOMPLETE'
     assert bar_quality(rows,'TEST',now,through=now+timedelta(minutes=1))['status']=='UNKNOWN'

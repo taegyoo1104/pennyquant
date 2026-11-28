@@ -1,10 +1,10 @@
-"""Index an existing JSON predicate without truncating legacy audit history.
+"""기존 감사 이력을 잘라내지 않고 기존 JSON 조건식에 인덱스를 구성한다.
 
-Installation never backfills. An explicit, bounded maintenance pass must cover
-every source header before enabling the indexed path for a namespace. Source
-triggers maintain the index, including writes from old application versions.
-Direct manual edits to this derived table require invalidation, a full rebuild
-with backfill, and then a new coverage proof.
+설치 과정에서는 과거 자료를 채우지 않는다. 네임스페이스의 인덱스 경로를 활성화하려면
+명시적으로 실행한 제한된 유지보수 작업이 모든 원본 헤더를 확인해야 한다.
+원본 트리거는 구버전 애플리케이션의 쓰기를 포함해 인덱스를 유지한다.
+이 파생 테이블을 직접 수정했다면 무효화한 뒤 과거 자료를 포함해 전체를 재구축하고
+다시 전체 범위가 확인되었음을 입증해야 한다.
 """
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -19,7 +19,7 @@ OPTIONAL_ERRORS = {1142, 1143, 1146, 1227, 1419}
 
 
 def predicate(source='payload'):
-    # Deliberately preserve MySQL JSON comparison, not Python truthiness.
+    # Python의 참·거짓 판정 대신 MySQL JSON 비교 방식을 의도적으로 유지한다.
     return f"COALESCE(JSON_EXTRACT({source},'$.network_attempted')=CAST('true' AS JSON),0)"
 
 
@@ -34,7 +34,7 @@ def _normalized(statement):
 
 
 def trigger_signature(repo):
-    """Check definition and installation identity, not just trigger names."""
+    """트리거 이름뿐 아니라 정의와 설치 식별 정보도 확인한다."""
     try:
         rows = repo._execute(
             'SELECT TRIGGER_NAME,EVENT_MANIPULATION,ACTION_TIMING,EVENT_OBJECT_TABLE,'
@@ -129,10 +129,10 @@ def invalidate(repo):
 
 
 def backfill_page(repo, *, after=0, limit=200):
-    """Explicit maintenance only; at most one locked page, with no source edits.
+    """명시적인 유지보수 전용이며 원본을 수정하지 않고 잠근 페이지를 최대 하나 처리한다.
 
-    Call with after=0 to begin/restart a pass. The returned cursor may be used
-    to continue; completing a backfill does not itself authorize fast reads.
+    after=0으로 호출하면 작업을 시작하거나 다시 시작한다. 반환된 커서로 이어서
+    처리할 수 있지만 과거 자료를 모두 채웠다는 사실만으로 빠른 읽기를 허용하지는 않는다.
     """
     if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError('색인 보충 범위를 확인하세요.')
@@ -159,10 +159,10 @@ def backfill_page(repo, *, after=0, limit=200):
 
 
 def prove_coverage(repo, *, max_seconds=30, batch_size=500, clock=monotonic):
-    """Explicit maintenance proof: scan bounded header pages, never source JSON.
+    """명시적인 유지보수 검증으로, 원본 JSON 대신 제한된 헤더 페이지를 검사한다.
 
-    A time limit or any missing/stale row leaves the fast path disabled. Source
-    INSERT/UPDATE triggers cover changes concurrent with this verification.
+    시간 제한에 도달하거나 누락·만료된 행이 하나라도 있으면 빠른 경로는 비활성 상태로 둔다.
+    원본 INSERT/UPDATE 트리거가 이 검증 도중 발생하는 변경을 반영한다.
     """
     if type(max_seconds) is not int or not 1 <= max_seconds <= 300:
         raise ValueError('색인 검사 시간 한도를 확인하세요.')
@@ -179,8 +179,8 @@ def prove_coverage(repo, *, max_seconds=30, batch_size=500, clock=monotonic):
             (repo.namespace, after, batch_size), fetch='all')
         if keys:
             placeholders = ','.join('%s' for _ in keys)
-            # Compare current source headers in one snapshot so a concurrent
-            # source update does not produce a false stale timestamp result.
+            # 현재 원본 헤더를 하나의 스냅숏에서 비교하여 동시 원본 갱신으로 인해
+            # 타임스탬프가 오래되었다고 잘못 판정하지 않도록 한다.
             missing = repo._execute('SELECT /*+ MAX_EXECUTION_TIME(3000) */ r.seq '
                 'FROM pq_llm_calls r FORCE INDEX (PRIMARY) '
                 f'LEFT JOIN {TABLE} m ON m.source_seq=r.seq AND m.namespace=r.namespace '
