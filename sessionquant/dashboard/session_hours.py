@@ -1,4 +1,4 @@
-"""Today's exchange session, displayed in Korea time without DB/API reads."""
+"""DB·API 조회 없이 오늘의 거래소 장 시간을 한국시간으로 표시한다."""
 from datetime import timedelta
 from html import escape
 from zoneinfo import ZoneInfo
@@ -17,8 +17,8 @@ def session_hours(now):
     result = {'day': day.isoformat(), 'kind': '시간 미확인', 'rows': [],
               'note': '거래소 달력을 확인하지 못했습니다. 매매 가능 시간을 확인하세요.', 'warning': True}
     try:
-        # session_bounds returns None for both holidays and lookup failures.
-        # Only a successful calendar lookup is evidence of a holiday.
+        # session_bounds는 휴장과 조회 실패 모두에서 None을 반환한다.
+        # 달력 조회가 성공한 경우에만 휴장으로 판단한다.
         if not calendar(day.year).is_session(str(day)):
             return {**result, 'kind': '휴장', 'note': '오늘은 미국 정규장이 열리지 않습니다.', 'warning': False}
         times = schedule_times(now)
