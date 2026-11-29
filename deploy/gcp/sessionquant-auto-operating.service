@@ -1,0 +1,14 @@
+[Unit]
+Description=SessionQuant trading-day operating readiness (manual trading start)
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/sessionquant/auto-operating-enabled
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/sessionquant
+ExecStart=/usr/bin/python3 /opt/sessionquant/deploy/gcp/auto_operating.py tick
+UMask=0077
+TimeoutStartSec=7800
+TimeoutStopSec=30
+KillMode=control-group

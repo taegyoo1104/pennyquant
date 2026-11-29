@@ -107,3 +107,40 @@ sudo docker compose -f /opt/sessionquant/deploy/gcp/compose.public.yaml down
 ```
 
 관리자 Tailscale 접속·DB·매매 기록은 삭제하지 않습니다.
+
+## 거래일 운영 모드 자동 전환
+
+코드를 배포한 뒤 한 번 활성화하면, VM을 켜 둔 상태에서 **미국 거래일 개장 1시간 전부터** 점검 화면을 운영 모드로 전환합니다. 겨울에는 한국시간 22:30, 서머타임에는 21:30부터 5분 간격으로 조건을 확인합니다. 휴장과 조기 폐장은 거래소 달력을 따릅니다. VM 자체를 켜는 기능은 아닙니다.
+
+Windows CMD에서 접속합니다.
+
+```cmd
+gcloud compute ssh sessionquant-paper --project=sessionquant --zone=us-central1-a --tunnel-through-iap
+```
+
+서버 프롬프트에서 한 번 실행합니다.
+
+```bash
+sudo bash /opt/sessionquant/deploy/gcp/auto_operating_enable.sh
+```
+
+- 시세·뉴스 수집을 준비하지만 **매매 시작은 관리자 로그인 후 직접 누릅니다.** 이전 실행의 매매 허용이나 시작 요청을 이어받지 않습니다.
+- 백업·정리·CD·복구 점검 중이면 기다립니다. 시작할 때는 기존 백업·저장 공간·정리 검사와 마감 예약을 그대로 거칩니다. 준비 시간이 길면 운영 화면이 열리는 시각도 늦어집니다. 준비 후 마감 예약까지 15분 미만이면 점검 화면을 유지합니다.
+- 같은 미국 거래일에 이미 운영 모드로 켰거나 전환을 시도했다면 다시 자동 실행하지 않습니다. 직접 종료한 프로그램을 타이머가 반복해서 켜지 않습니다. 시작 실패는 상태 파일과 로그를 확인한 뒤 기존 수동 시작 절차로 복구합니다.
+- 시작 작업 중 오류가 나면 같은 날 새 백업을 반복 생성하지 않습니다. 다음 거래일에도 장애 표시·CD 실패 기록 등 기존 차단 조건을 먼저 검사합니다.
+- 이미 실행 중인 매매 엔진은 재시작하지 않습니다. 점검 화면의 서비스가 실행 상태로 남아 있으면 안전한 재불러오기(`reload`)로 전환합니다.
+
+상태 확인:
+
+```bash
+sudo cat /var/lib/sessionquant/auto-operating/status.json
+sudo systemctl list-timers sessionquant-auto-operating.timer --no-pager
+sudo journalctl -u sessionquant-auto-operating.service -n 30 --no-pager
+```
+
+자동 전환을 끄려면 예약과 활성화 표시를 함께 해제합니다. 실행 중인 프로그램은 이 명령으로 종료하지 않습니다.
+
+```bash
+sudo systemctl disable --now sessionquant-auto-operating.timer
+sudo rm -f /etc/sessionquant/auto-operating-enabled
+```

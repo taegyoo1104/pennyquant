@@ -118,6 +118,6 @@ python -m sessionquant run --config config/sessionquant.strategy-lab-websocket.e
 
 분봉 갱신 지연은 다음 장중에 계속 확인할 과제입니다. 최신 봉이 늦게 도착하면 제한된 재확인을 하고, 지연 시각·API·DB·계산 시간을 작은 진단 기록으로 보관합니다. **정상 수집에는 진단용 DB 작업을 추가하지 않고, 지연 기록은 전 종목 합산 5분에 최대 1건·최근 96건·256KiB로 제한**합니다. 저장된 자료 이상으로 과거 흐름을 만들어 내지는 않습니다.
 
-**공개 화면과 관리자 접속:** [공개 대시보드·자동 배포 설정](docs/PUBLIC_DASHBOARD_CD.md)
+**공개 화면과 관리자 접속:** [공개 대시보드·자동 배포 설정](docs/PUBLIC_DASHBOARD_CD.md) · [거래일 운영 모드 자동 전환](docs/PUBLIC_DASHBOARD_CD.md#거래일-운영-모드-자동-전환)
 
 **더 읽기:** [문서 목록](docs/README.md) · [매매 과정](docs/TRADING_PROCESS.md) · [기획과 문제 해결](docs/PROJECT_STORY.md) · [Windows CMD부터 GCP 접속](docs/GCP_PAPER.md#windows-cmd에서-시작하기) · [개발·검사](docs/DEVELOPMENT.md)
