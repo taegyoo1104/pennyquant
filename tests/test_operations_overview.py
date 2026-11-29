@@ -46,7 +46,7 @@ def test_home_does_not_claim_monitoring_when_engine_heartbeat_expires_first():
     data.engine_state['heartbeat'] = (NOW-timedelta(seconds=61)).isoformat()
     cards = home_focus(data, build_view(data, NOW), NOW)
     assert not cards[0]['monitored'] and cards[0]['title'] == '목록 갱신 대기'
-    assert data.watchlist_state['status'] == 'VALID'  # Presentation never rewrites saved facts.
+    assert data.watchlist_state['status'] == 'VALID'  # 화면 표시는 저장된 사실을 다시 쓰지 않는다.
 
 
 @pytest.mark.parametrize('field',['heartbeat','timestamp','received_at'])

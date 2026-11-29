@@ -1,11 +1,11 @@
 #!/bin/bash
-# Explicit off-hours catch-up. The usual automatic close keeps its 45-min budget.
+# 장외 시간에 명시적으로 밀린 작업을 처리한다. 일반적인 자동 종료는 45분의 제한 시간을 유지한다.
 set -Eeuo pipefail
 [[ $EUID == 0 && $# == 1 && $1 == --catch-up ]] || {
     echo 'sudo bash deploy/gcp/maintenance_now.sh --catch-up (휴장·폐장 후 전용)' >&2; exit 1;
 }
 cd /opt/sessionquant
-# Calendar/config only: no database, network, credentials or engine startup.
+# 거래일 일정과 설정만 확인하며 데이터베이스, 네트워크, 인증정보를 사용하거나 엔진을 시작하지 않는다.
 docker run --rm --network none sessionquant:local python -c '
 from datetime import datetime,timezone
 from sessionquant.market.bars import session_bounds

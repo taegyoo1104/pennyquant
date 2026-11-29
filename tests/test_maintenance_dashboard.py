@@ -1,4 +1,4 @@
-"""Progress screen has no DB/API credentials and never starts the engine."""
+"""진행 상황 화면에는 DB/API 인증정보가 없으며 엔진을 시작하지 않는다."""
 import json
 import os
 from pathlib import Path

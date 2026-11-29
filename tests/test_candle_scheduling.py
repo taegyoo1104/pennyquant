@@ -1,4 +1,4 @@
-"""Watchlist candles must progress independently of optional reference latency."""
+"""감시목록 캔들 수집은 선택적인 참고 자료의 지연과 무관하게 진행되어야 한다."""
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -45,11 +45,11 @@ async def test_slow_optional_references_do_not_starve_background_or_delay_candid
         await source.poll([])
         reference=next(i for i,r in enumerate(events) if r[0]=='reference')
         candles=[s for kind,s in events[:reference] if kind=='candle' and s.startswith('T')]
-        assert len(candles)==6  # Two focus + four distinct background slots.
+        assert len(candles)==6  # 집중 슬롯 2개와 서로 다른 백그라운드 슬롯 4개.
         deliveries=[s for kind,s in events if kind=='delivery' and any(x.startswith('T') for x in s)]
         assert len(deliveries)==2
         assert deliveries[0]==set(candles[:2]) and deliveries[1]==set(candles[2:])
-        # Focused inputs reach the engine before any background candle request.
+        # 집중 대상 입력은 모든 백그라운드 캔들 요청보다 먼저 엔진에 전달된다.
         focused_at=events.index(('delivery',deliveries[0]))
         assert focused_at < events.index(('candle',candles[2])) < reference
         assert manager.state['last_cycle_calls']<=24
@@ -62,7 +62,7 @@ async def test_fresh_candles_do_not_consume_background_slots(tmp_path):
     try:
         await manager.refresh(NOW)
         symbols=manager.light_symbols(now)
-        # No focus yet. Recent successes used to occupy all four slots and skip.
+        # 아직 집중 대상이 없다. 이전에는 최근 성공 항목이 슬롯 4개를 모두 차지해 수집을 건너뛰었다.
         recent=sorted(symbols)[:4]
         manager.state['last_bars_fetch']={s:now.isoformat() for s in recent}
         client=Market(lambda:now)
@@ -100,7 +100,7 @@ async def test_paced_full_sweep_includes_nonfocus_and_preserves_reference_slot(t
         async def poll(self,read,*,limit):
             if limit:await read('orderbook','IEF')
     def deliver(batch):
-        seconds.value+=4  # Synchronous engine/DB time, independent from HTTP budget.
+        seconds.value+=4  # HTTP 예산과 독립적인 동기식 엔진/DB 처리 시간.
     try:
         await manager.refresh(NOW);observe(manager)
         symbols=set(manager.light_symbols(clock()))
@@ -118,11 +118,11 @@ async def test_paced_full_sweep_includes_nonfocus_and_preserves_reference_slot(t
         record_property('sweep_cycles',_+1)
         record_property('sweep_symbols',len(seen))
         assert seen==symbols
-        # This scenario includes up to four 4-second DB deliveries per cycle.
-        # Candidate quote fairness is independent from candle visits now; the
-        # resulting sweep is 125s, not a promise that 25 symbols stay minute-fresh.
+        # 이 시나리오에서는 주기마다 최대 4회의 DB 전달이 각각 4초씩 걸린다.
+        # 이제 후보 시세 수집의 공정성은 캔들 조회와 독립적이다.
+        # 전체 순회에는 125초가 걸리며, 25개 종목이 매분 최신 상태를 유지한다는 보장은 아니다.
         assert seconds.value-began <= (_+1)*(source.max_api_calls+4*4)
-        assert reference_calls  # Background work cannot take every request slot.
+        assert reference_calls  # 백그라운드 작업이 모든 요청 슬롯을 차지할 수 없다.
         assert repo.all('orders')==[]
     finally:repo.close()
 
@@ -163,7 +163,7 @@ async def test_candle_due_follows_minute_boundary_and_does_not_refetch_same_minu
         client=Market(lambda:stamp.now)
         source=TossSessionSource(client,clock=lambda:stamp.now,watchlist=manager,
             history_store=History(),watchlist_candles_per_cycle=10)
-        # Give everyone else a success in the new minute, leaving this symbol due.
+        # 새 분 구간에서 다른 모든 종목을 성공 처리해 이 종목만 조회 대상에 남긴다.
         manager.state['last_bars_fetch'].update({s:stamp.now.isoformat()
             for s in manager.light_symbols(stamp.now) if s!=symbol})
         await source.poll([])

@@ -40,7 +40,7 @@ def test_healthy_cycles_do_no_extra_database_work_and_closed_market_is_ignored()
     recorder = CandleIncidents(repo)
     for _ in range(100):
         recorder.observe(*inputs(False), NOW)
-    recorder.observe(*inputs(), NOW+timedelta(days=1))  # Saturday.
+    recorder.observe(*inputs(), NOW+timedelta(days=1))  # 토요일.
     assert not repo.reads and not repo.writes
 
 

@@ -1,4 +1,4 @@
-"""Runtime buy permissions are validated per order without changing sell behavior."""
+"""매도 동작을 바꾸지 않고 주문별로 런타임 매수 권한을 검증한다."""
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -185,8 +185,8 @@ def test_unavailable_runtime_clock_denies_without_raising(clock):
 
 def test_same_quote_checks_each_buy_order_at_its_own_execution_time():
     broker, first = pending()
-    # Build a serialized execution-state edge case with two reservations. Public
-    # submission normally admits one buy per symbol; each fill still needs a guard.
+    # 예약 2개를 포함한 직렬화된 실행 상태의 경계 사례를 만든다. 공개
+    # 제출 경로는 보통 종목당 매수 1개만 허용하지만, 각 체결에도 보호 검사가 필요하다.
     second = deepcopy(first)
     second.intent = replace(first.intent, client_id='second-buy')
     broker.orders[second.client_id] = second

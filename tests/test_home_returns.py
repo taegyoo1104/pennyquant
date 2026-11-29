@@ -1,4 +1,4 @@
-"""Daily and lifetime Paper returns use different, persistent financial bases."""
+"""일별 Paper 수익률과 전체 기간 Paper 수익률은 서로 다른 영속적 재무 기준값을 사용한다."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -9,7 +9,7 @@ from sessionquant.dashboard.home_returns import account_returns
 from sessionquant.portfolio.broker import PaperBroker
 from sessionquant.portfolio.models import PortfolioSettings
 
-NOW = datetime(2026,11,19,16,tzinfo=timezone.utc)  # Already Nov 20 in Korea.
+NOW = datetime(2026,11,19,16,tzinfo=timezone.utc)  # 한국에서는 이미 11월 20일이다.
 
 
 def calculate(equity='98', daily='95', initial='100', session='2026-11-19', now=NOW):
@@ -50,7 +50,7 @@ def test_invalid_bases_are_independent(bad):
 
 
 def test_new_york_day_and_missing_day_do_not_label_yesterday_as_today():
-    assert calculate()[0]['value']=='+3.15%'  # Korean midnight does not reset the US day.
+    assert calculate()[0]['value']=='+3.15%'  # 한국의 자정은 미국 기준 날짜를 초기화하지 않는다.
     for session in (None,'invalid','2026-11-18','2026-11-20'):
         assert calculate(session=session)[0]['value']=='—'
     daily,total=calculate(now=NOW+timedelta(days=1))

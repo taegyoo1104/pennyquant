@@ -1,4 +1,4 @@
-"""Receipt-ordered JSONL interchange. Bar timestamps denote completed bars."""
+"""수신 순서의 JSONL 교환 형식. 봉 시각은 확정된 봉을 나타낸다."""
 from __future__ import annotations
 
 from dataclasses import dataclass

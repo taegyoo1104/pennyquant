@@ -1,4 +1,4 @@
-# Same database and namespace, with no trading engine or data collectors.
+# 같은 데이터베이스와 네임스페이스를 사용하며 거래 엔진이나 데이터 수집기는 실행하지 않는다.
 services:
   app:
     command: ["python", "-m", "sessionquant.inspection_dashboard"]

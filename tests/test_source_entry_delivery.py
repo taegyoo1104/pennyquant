@@ -1,4 +1,4 @@
-"""Ready inputs must reach decisions together, without widening trading gates."""
+"""준비된 입력은 거래 허용 조건을 완화하지 않고 함께 결정 단계에 도달해야 한다."""
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
@@ -28,7 +28,7 @@ async def test_slow_persistence_delivers_bars_then_fresh_quotes_before_backgroun
 
     class History:
         def ingest(self, bars):
-            elapsed.seconds += 20  # Longer than the whole optional request window.
+            elapsed.seconds += 20  # 선택적 요청에 허용된 전체 시간보다 길다.
         def publish(self, *args, **kwargs): pass
         def ready(self, *args): return False
 
@@ -51,7 +51,7 @@ async def test_slow_persistence_delivers_bars_then_fresh_quotes_before_backgroun
         for row in batch.quotes: market.on_quote(row)
         candidates = [q.symbol for q in batch.quotes if q.symbol.startswith('T4')]
         if candidates:
-            # Evidence is explicitly synthetic; this test isolates collection order.
+            # 근거는 명시적으로 합성 데이터이며, 이 테스트는 수집 순서만 따로 검증한다.
             for symbol in candidates:
                 market.set_eligibility(symbol, InstrumentEligibility(
                     symbol, clock(), 'SYNTHETIC_FIXTURE', True, True, False, False, 'NASDAQ'))
@@ -61,7 +61,7 @@ async def test_slow_persistence_delivers_bars_then_fresh_quotes_before_backgroun
             assert not any(s.startswith('T4') and s not in candidates
                            for kind, s in client.calls if kind == 'candles')
         elif batch.quotes:
-            elapsed.seconds += 33  # Initial risk delivery/DB makes benchmark quotes stale.
+            elapsed.seconds += 33  # 최초 위험 자료 전달·DB 처리로 벤치마크 호가가 오래된 상태가 된다.
 
     try:
         await manager.refresh(NOW)
@@ -150,7 +150,7 @@ async def test_background_candle_visit_does_not_postpone_candidate_quote_rotatio
         observe(manager)
         stamp = NOW+timedelta(seconds=60)
         manager.state['last_candidate_quote_attempt'] = {'T400': stamp.isoformat(), 'T401': stamp.isoformat()}
-        # These candidates' bars were collected, but neither had a quote/decision.
+        # 이 후보들의 봉은 수집했지만 두 후보 모두 호가·결정은 없었다.
         manager.scheduler.mark('T402', stamp)
         manager.scheduler.mark('T403', stamp)
         client = Market(lambda: stamp)

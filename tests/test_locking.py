@@ -1,4 +1,4 @@
-"""Cross-process exclusion, crash recovery and concurrent capture readers."""
+"""프로세스 간 상호 배제, 비정상 종료 복구, 동시 캡처 읽기를 검증한다."""
 from __future__ import annotations
 
 import json

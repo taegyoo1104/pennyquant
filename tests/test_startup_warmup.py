@@ -1,4 +1,4 @@
-"""Late startup repairs history before selection; exits and audit clocks remain independent."""
+"""늦게 시작하면 선정 전에 이력을 복구하며 청산과 감사 시계는 독립적으로 유지한다."""
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -72,7 +72,7 @@ async def test_late_start_repairs_yesterday_and_today_before_freezing(tmp_path):
         assert worker.report['status']=='READY' and selection.allowed(['AAPL'],NOW)==['AAPL']
         assert repo.get_control(SELECTION)['frozen']
         assert store.get('AAPL',day)[1][0].received_at==original.received_at
-        # Two current-day pages for each of AAPL/SPY/QQQ and one missing historical day.
+        # AAPL/SPY/QQQ 각각 당일 페이지 2개와 누락된 과거 거래일 1개.
         assert len(provider.calls)==7
         assert len(provider.seen('AAPL'))==240
         assert repo.all('orders')==[]
@@ -101,7 +101,7 @@ async def test_restart_reuses_completed_history_but_hydrates_current_engine(tmp_
         prepare(store,'AAPL',NOW)
         provider=Provider(clock)
         await finish(worker,manager,provider)
-        # Simulate a process lost after its DB writes: engine memory is empty.
+        # DB에 쓴 뒤 프로세스가 사라진 상황을 모사하며 엔진 메모리는 비어 있다.
         other=StartupWarmup(repo,HistoryStore(repo),DailyHistorySelection(repo,startup_pending=True),
                             begin_session(repo,mode='paper',now=NOW),clock=lambda:clock.now)
         again=Provider(clock)
@@ -174,7 +174,7 @@ async def test_cached_conflicts_and_future_receipts_cannot_become_ready(tmp_path
         await finish(worker,manager,provider)
         assert not provider.calls and not selection.allowed(['AAPL'],sunday)
         assert worker.report['status']=='PARTIAL'
-        # A future receipt must still be fetched; stored quality flags are not proof.
+        # 미래 수신 기록은 여전히 조회해야 하며 저장된 품질 플래그는 증거가 아니다.
         day,_,_=history_plan(sunday)[-2]
         row,bars=store.get('AAPL',day)
         repo.record('market_history_sessions',{**row,'bars':jsonable([

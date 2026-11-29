@@ -1,4 +1,4 @@
-"""Operating subset uses complete historical sessions; risk scope is independent."""
+"""운영 대상 부분집합은 완전한 과거 세션을 사용하며 위험 관리 범위는 독립적이다."""
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -104,7 +104,7 @@ async def test_future_receipt_conflicts_and_invalid_rows_do_not_pass_cached_qual
         row['quality']['complete'] = True
         repo.record(KIND,row)
         row = {**row, 'id':record_id('T497',day), 'symbol':'T497'}
-        repo.record(KIND,row)  # Bars still belong to T498; corrupt record must fail closed.
+        repo.record(KIND,row)  # 봉은 여전히 T498 소속이며, 손상된 기록은 안전하게 거부해야 한다.
         report = inspect_history(HistoryStore(repo), ['T499','T498','T497'], NOW)
         assert report['included_symbols'] == []
         assert report['items'][0]['complete_sessions'] == 0

@@ -1,4 +1,4 @@
-"""Quote checkpoints avoid rewriting history while retaining atomic recovery."""
+"""시세 체크포인트는 이력을 다시 쓰지 않으면서 원자적 복구를 유지한다."""
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 import json

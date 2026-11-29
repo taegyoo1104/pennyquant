@@ -1,4 +1,4 @@
-"""Private, atomic profile selection and read-only target-ledger inspection."""
+"""비공개로 프로필을 원자적으로 선택하고 대상 원장을 읽기 전용으로 점검한다."""
 import argparse
 from hashlib import sha256
 import json

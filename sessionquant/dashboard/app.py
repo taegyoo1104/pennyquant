@@ -1,4 +1,4 @@
-"""Korean paper-trading monitor. Run from the project root with Streamlit."""
+"""한국어 모의매매 모니터이다. 프로젝트 루트에서 Streamlit으로 실행한다."""
 from __future__ import annotations
 
 import argparse
@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-# `streamlit run pennyquant/dashboard/app.py` also works without an editable install.
+# 편집 가능 모드로 설치하지 않아도 `streamlit run pennyquant/dashboard/app.py`로 실행할 수 있다.
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -74,7 +74,7 @@ def timestamp(value: Any, *, short: bool = False) -> str:
 
 
 def event_health(runtime: dict, now: datetime | None = None, *, max_age: float = 5.0) -> dict:
-    """Report wall-clock event lag without inferring an API connection."""
+    """API 연결 상태를 추정하지 않고 실제 시각 기준 이벤트 지연을 보고한다."""
     value = runtime.get("last_event")
     result = {"last_event": timestamp(value), "lag_seconds": None, "lag_label": "미확인", "stale": True, "status": "이벤트 수신 이력 없음"}
     if not value:
@@ -105,7 +105,7 @@ def event_health(runtime: dict, now: datetime | None = None, *, max_age: float =
 
 
 def monitor_mode(runtime: dict, monitor: dict, requested_mode: str = "auto") -> bool:
-    """A stored monitoring session must never be displayed as a paper account."""
+    """저장된 모니터링 세션을 모의 계좌로 표시하지 않는다."""
     return requested_mode == "monitor" or runtime.get("mode") == "monitor" or monitor.get("mode") == "monitor"
 
 
@@ -123,7 +123,7 @@ def price_value(value: Any) -> float | None:
 
 
 def quote_health(value: Any, now: datetime | None = None, *, max_age: float = 5.0) -> dict:
-    """Age the provider's price time separately from this program's receipt."""
+    """공급자의 가격 시각과 이 프로그램의 수신 시각을 구분해 경과 시간을 계산한다."""
     result = event_health({"last_event": value}, now, max_age=max_age)
     if value is None or value == "":
         result["status"] = "제공 시각 미확인"

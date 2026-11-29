@@ -1,4 +1,4 @@
-"""Local launcher for the market-first system, its broker and dashboard."""
+"""시장 우선 시스템과 브로커·대시보드를 실행하는 로컬 실행기."""
 from __future__ import annotations
 
 import asyncio

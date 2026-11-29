@@ -1,4 +1,4 @@
-"""Synthetic US listings: fixed daily candidates, complete catalog and risk subscriptions."""
+"""합성 미국 상장 자료로 고정된 일별 후보, 전체 목록과 위험 구독을 검증한다."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -70,7 +70,7 @@ async def test_daily_top50_freezes_rank_flip_restart_and_updates_next_trading_da
     assert s.universe.snapshot(s.clock.now)['source'] == SOURCE
     assert s.universe.snapshot(NOW-timedelta(seconds=1)) is None
 
-    # Even a force-refresh and raw cap change do not reselect during this session.
+    # 강제 새로고침과 원본 시총 변경이 있어도 이 세션에서는 다시 선정하지 않는다.
     s.clock.now = NOW.replace(hour=17)
     s.caps['T050'] = '3000'
     s.provider.state['pages']['all']['stocks'][-2]['marketCapitalization'] = '3000'
@@ -84,7 +84,7 @@ async def test_daily_top50_freezes_rank_flip_restart_and_updates_next_trading_da
     assert len(s.calls) == 5
 
     s.clock.now = NOW+timedelta(days=1)
-    assert s.manager.base_symbols(s.clock.now) == []  # Yesterday's membership cannot grant today's entries.
+    assert s.manager.base_symbols(s.clock.now) == []  # 어제의 구성 종목이라는 사실로 오늘의 진입을 허용할 수는 없다.
     result = await collect(s)
     assert len(s.calls) == 10 and result['snapshot']['session_date'] == '2026-11-20'
     assert 'T050' in s.manager.base_symbols(s.clock.now) and 'T049' not in s.manager.base_symbols(s.clock.now)

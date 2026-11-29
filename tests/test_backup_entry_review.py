@@ -133,7 +133,7 @@ def test_unicode_transport_and_projection_keep_required_entry_fields():
 def test_failed_json_row_is_counted_with_safe_location_and_next_row_is_read():
     review=reviewer();transport={'rows_failed':0,'samples':[],'tables':{}}
     bad=encode_cells(batch()).split(b'\t')
-    bad[8]=b'{"SECRET":'.hex().encode()  # decisions column, deliberately incomplete
+    bad[8]=b'{"SECRET":'.hex().encode()  # 의도적으로 불완전하게 만든 decisions 열
     stream=io.BytesIO(b'\t'.join(bad)+encode_cells(batch()))
     consume_stream(stream,'research_events',review,transport)
     assert transport['rows_failed']==1

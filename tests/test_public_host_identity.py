@@ -1,4 +1,4 @@
-"""GCP can provide its kernel hostname without an /etc/hostname file."""
+"""GCP는 /etc/hostname 파일 없이도 커널 호스트명을 제공할 수 있다."""
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace

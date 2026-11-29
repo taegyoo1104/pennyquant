@@ -1,4 +1,4 @@
-"""Local notifications: durable alerts are stored by the engine separately."""
+"""로컬 알림. 영구 보관 알림은 엔진이 별도로 저장한다."""
 from __future__ import annotations
 
 import base64
@@ -38,7 +38,7 @@ class DesktopNotifier:
         print(f"SessionQuant 알림: {message}", flush=True)
         if not self.enabled or sys.platform != "win32":
             return
-        # Encode a fixed script; single-quote escaping keeps message text data.
+        # 고정 스크립트를 인코딩하고 작은따옴표를 이스케이프해 메시지를 데이터로만 처리한다.
         quoted = message.replace("'", "''").replace("\x00", "")
         script = (
             "Add-Type -AssemblyName System.Windows.Forms;"
@@ -55,5 +55,5 @@ class DesktopNotifier:
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dashboard_environment(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError:
-            # Desktop policy can suppress a balloon. Console and DB alerts remain.
+            # 데스크톱 정책으로 팝업이 숨겨져도 콘솔·DB 알림은 유지한다.
             print("SessionQuant: 바탕화면 알림을 표시하지 못했습니다. 대시보드 알림을 확인하세요.", flush=True)

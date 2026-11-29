@@ -1,4 +1,4 @@
-"""Resumable pre-session backfill for the selected watchlist, with a bounded API budget."""
+"""제한된 API 예산으로 선택한 감시 목록의 개장 전 과거 자료 채우기를 재개 가능하게 수행한다."""
 import os
 from datetime import datetime, timezone
 
@@ -56,7 +56,7 @@ async def backfill(repo, symbols, client, *, now=None, max_requests=5000, refres
                 resumable = not refresh and saved.get('status') == 'PAGING' and saved.get('cursor')
                 cursor = utc(saved['cursor']) if resumable else closed
                 pages = saved.get('pages',0) if resumable else 0
-                # Each request and its next cursor are committed together. Ctrl+C is resumable.
+                # 각 요청과 다음 커서를 함께 커밋하므로 Ctrl+C로 중단해도 재개할 수 있다.
                 for _ in range(10):
                     report.update(current_symbol=symbol,current_session=day)
                     budget.take()
@@ -82,7 +82,7 @@ async def backfill(repo, symbols, client, *, now=None, max_requests=5000, refres
                     q = row['quality']
                     progress_fn(f"[{index}/{len(symbols)}] {symbol} {day}: {q['received_minutes']}/{q['expected_minutes']}분, "
                                 f"누락 {q['missing_minutes']}, 충돌 {q['conflicting_minutes']} · 요청 {budget.used}")
-            # Keep memory bounded while loading 100 independent symbol histories.
+            # 독립적인 종목 이력 100개를 불러오는 동안 메모리 사용량을 제한한다.
             store.cache.clear()
         report['status'] = 'COMPLETE' if report['complete_symbol_days'] == report['required_symbol_days'] else 'INCOMPLETE'
     except Exception as exc:
@@ -103,7 +103,7 @@ async def backfill(repo, symbols, client, *, now=None, max_requests=5000, refres
 
 
 def collection_selection(manager, now, *, allow_partial=False):
-    """Incomplete ranking may prepare bars explicitly; it never creates a trading watchlist."""
+    """불완전한 순위로 봉을 명시적으로 준비할 수는 있지만 매매 감시 목록을 만들지는 않는다."""
     from ..market_reference.contracts import REFERENCE_SYMBOLS
     from ..models import symbol_valid
     from ..watchlist.toss_capitalization import CONTRACT

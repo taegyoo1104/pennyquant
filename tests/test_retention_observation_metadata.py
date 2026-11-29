@@ -1,4 +1,4 @@
-"""Optional observations reuse checked metadata without weakening their budgets."""
+"""선택적 관측은 예산 제한을 완화하지 않고 검증된 메타데이터를 재사용한다."""
 from dataclasses import asdict
 from datetime import timedelta
 
@@ -38,7 +38,7 @@ def test_incomplete_metadata_observation_never_reports_empty_backlog(monkeypatch
                     elapsed[0] = 91
                 return []
             assert failure == 'changed' and 'FORCE INDEX (PRIMARY)' in sql
-            return []  # deleted/changed source is not proof of an empty sample
+            return []  # 원본이 삭제·변경되었다고 해서 표본이 비었다는 증거가 되지는 않는다.
 
     report = {'policy': asdict(retention.RetentionPolicy()), 'status': 'COMPLETE',
               'scanned': 0, 'deleted': 2, 'errors': [], 'tables': {'research_events': {'deleted': 2}}}

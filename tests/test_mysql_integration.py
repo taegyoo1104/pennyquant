@@ -1,7 +1,7 @@
-"""Opt-in tests against an actual MySQL 8 server, with isolated namespaces.
+"""격리된 네임스페이스로 실제 MySQL 8 서버를 대상으로 명시적으로 활성화하는 테스트다.
 
-Set PQ_TEST_MYSQL=1 and PQ_MYSQL_* connection variables. Every test uses a
-random namespace and removes only its own rows. No tables or schemas are dropped.
+PQ_TEST_MYSQL=1과 PQ_MYSQL_* 연결 변수를 설정한다. 각 테스트는 무작위
+네임스페이스를 사용하며 자신의 행만 삭제한다. 테이블이나 스키마는 삭제하지 않는다.
 """
 from __future__ import annotations
 
@@ -87,8 +87,8 @@ def test_mysql_pipeline_materialized_summary_preserves_large_payloads_and_old_wr
         monkeypatch.setattr(reader, '_execute', tracked)
         assert reader.recent_pipeline_summary(1) == [expected]
         assert not any('JSON_EXTRACT(' in sql or 'SELECT payload' in sql for sql in calls)
-        # An old writer using raw SQL, even with unchanged updated_at, must
-        # update the small summary in the same transaction.
+        # 원시 SQL을 사용하는 기존 쓰기 경로도 updated_at이 바뀌지 않더라도
+        # 같은 트랜잭션 안에서 소규모 요약을 갱신해야 한다.
         repo._execute("UPDATE pq_pipeline_status SET payload=JSON_SET(payload,'$.status','changed'),updated_at=%s "
                       'WHERE seq=%s', (stamp, seq))
         assert reader.recent_pipeline_summary(1)[0]['status'] == 'changed'
@@ -968,7 +968,7 @@ def test_mysql_actual_llm_requests_are_not_hidden_by_prechecks(mysql_repositorie
         for i in range(510):
             repo.record('llm_calls',call(f'skip-{i}','SKIPPED_PRECHECK',network_attempted=False,
                                         llm_call_id=None,recorded_at=NOW.isoformat()))
-    # A string containing "true" is not the verified boolean flag.
+    # "true"를 담은 문자열은 검증된 불리언 플래그가 아니다.
     repo.record('llm_calls',call('string-flag',network_attempted='true'))
     other.record('llm_calls',call('other-account'))
     report=read_news_status(repo,NOW)
@@ -986,12 +986,12 @@ def test_mysql_actual_llm_requests_are_not_hidden_by_prechecks(mysql_repositorie
     'test_failed_manifest_write_rolls_back_split_checkpoint_and_poison_engine',
 ])
 def test_mysql_split_market_checkpoint_recovery(mysql_repositories, tmp_path, monkeypatch, scenario):
-    """Run the same recovery/rollback contract on real MySQL, not only SQLite."""
+    """SQLite뿐 아니라 실제 MySQL에서도 동일한 복구/롤백 규약을 검증한다."""
     import test_engine_checkpoint_performance as checks
     def repository(*args, **kwargs):
         repo = mysql_repositories()
-        # The shared checks close their repository. Keep it open until the fixture
-        # has deleted its isolated namespace; monkeypatch restores close first.
+        # 공통 검사는 저장소를 닫는다. 픽스처가 격리된 네임스페이스를 삭제할 때까지
+        # 저장소를 열어 두며, monkeypatch가 close를 먼저 복원한다.
         monkeypatch.setattr(repo, 'close', lambda: None)
         return repo
     monkeypatch.setattr(checks, 'Repository', repository)
@@ -1003,7 +1003,7 @@ def test_mysql_split_market_checkpoint_recovery(mysql_repositories, tmp_path, mo
 
 
 def test_mysql_wide_json_ordered_reads_avoid_filesort_and_preserve_namespace(mysql_repositories, monkeypatch):
-    """A bad sort plan can exhaust 32KiB; indexed readers must not sort JSON."""
+    """잘못된 정렬 계획은 32KiB를 소진할 수 있으므로 인덱스 기반 조회에서 JSON을 정렬해서는 안 된다."""
     import json
     import pymysql
     repo, other = mysql_repositories(), mysql_repositories()
@@ -1014,13 +1014,13 @@ def test_mysql_wide_json_ordered_reads_avoid_filesort_and_preserve_namespace(mys
         other.record('news_analysis', {**row, 'id':'other-'+str(i)})
         other.record('llm_calls', {**row, 'id':'other-'+str(i)})
     repo.record('llm_calls', {'id':'string-flag', 'body':'x'*262144, 'network_attempted':'true'})
-    # In-place updates preserve the original insertion ordering.
+    # 제자리 갱신은 원래 삽입 순서를 유지한다.
     repo.record('news_analysis', {'id':'2', 'body':'y'*262144})
     with repo.db.cursor() as cursor:
         cursor.execute('SET SESSION sort_buffer_size=32768')
         cursor.execute('SET SESSION optimizer_switch="prefer_ordering_index=off"')
-        # Reproduce the JSON/filesort failure independent of optimizer statistics.
-        # The production query's exact old plan requires its own EXPLAIN evidence.
+        # 옵티마이저 통계와 무관하게 JSON/filesort 실패를 재현한다.
+        # 운영 쿼리의 정확한 과거 실행 계획을 확인하려면 별도의 EXPLAIN 근거가 필요하다.
         with pytest.raises(pymysql.MySQLError) as exc:
             cursor.execute('SELECT payload FROM pq_news_analysis IGNORE INDEX (ix_namespace_seq, PRIMARY) '
                            'WHERE namespace=%s ORDER BY seq DESC LIMIT 10000', (repo.namespace,))
@@ -1040,7 +1040,7 @@ def test_mysql_wide_json_ordered_reads_avoid_filesort_and_preserve_namespace(mys
     from sessionquant.macro.service import NewsPipeline
     news = NewsPipeline.__new__(NewsPipeline)
     news.repo, news._analyses, news._economic = repo, {}, {}
-    news._restore()  # The same restore path used before the engine/feed starts.
+    news._restore()  # 엔진/피드 시작 전에 사용하는 것과 동일한 복원 경로.
     assert set(news._analyses) == {str(i) for i in range(8)}
     def has_filesort(value):
         if isinstance(value, dict):

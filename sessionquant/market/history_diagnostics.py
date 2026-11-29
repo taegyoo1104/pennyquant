@@ -1,4 +1,4 @@
-"""Audit stored backfill minutes without provider calls or rewriting observations."""
+"""공급자를 호출하거나 관측을 다시 쓰지 않고 저장된 과거 분봉을 감사한다."""
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 

@@ -84,7 +84,7 @@ async def test_stream_receipt_does_not_wait_for_rest_and_older_bootstrap_cannot_
         await q.put(quote());await until(lambda:feed.latest('A') is not None)
         rest.release.set();await until(lambda:feed.counts['ignored_quotes']==1)
         assert feed.latest('A').bid==2.
-        # Thousands of updates retain one value, not an unbounded event queue.
+        # 수천 번 갱신해도 무한히 늘어나는 이벤트 큐 대신 값 하나만 유지한다.
         for _ in range(1000):await q.put(quote())
         await until(lambda:feed.counts['ignored_quotes']>=1001)
         assert feed.snapshot()['cached_count']==1

@@ -72,7 +72,7 @@ def build_metrics(store,symbol,now):
         'cross_day_comparability':'VERIFIED' if previous and opened and series_verified([previous,opened],now) else 'UNKNOWN',
         'spread_pct':spread,'spread_valid_until':book.get('valid_until') if book else None,
         'quality_reasons':[] if fresh else ['closed_session_or_no_fresh_candle'],
-        # Bounded display snapshot, never evidence that a trading gate passed.
+        # 범위를 제한한 표시용 스냅샷이며 거래 조건 통과의 증거가 아니다.
         'trend_points':[{'at':at.isoformat(),'price':r['price'],'available_at':r['available_at']}
                         for at,r in sorted(lookup.items()) if now-timedelta(hours=1)<=at<=now][-61:],
         'capabilities':store.state['capabilities'].get(symbol,{}),'latest_observations':{stream:store.state['latest'].get(symbol+':'+stream) for stream in ['price','orderbook','candle','daily']}}

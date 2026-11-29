@@ -1,4 +1,4 @@
-"""Performance changes must preserve money, receipt times, corrections and pacing."""
+"""성능을 변경해도 금액, 수신 시각, 정정 내역과 처리 간격을 보존해야 한다."""
 import asyncio
 from dataclasses import dataclass, replace
 from datetime import timedelta

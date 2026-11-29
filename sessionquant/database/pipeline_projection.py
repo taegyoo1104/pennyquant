@@ -1,4 +1,4 @@
-"""Bounded, read-only system-page summary; nested selection evidence stays in DB."""
+"""시스템 페이지용 읽기 전용 요약의 크기를 제한하며 중첩된 선정 근거는 DB에 남긴다."""
 from .dashboard_projection import decode
 
 FIELDS = (
@@ -11,7 +11,7 @@ SCHEMA = dict.fromkeys((*FIELDS,'items_count'))
 
 
 def expression(backend, source='payload'):
-    # source is an internal SQL identifier (payload / NEW.payload), never user input.
+    # source는 내부 SQL 식별자(payload / NEW.payload)이며 사용자 입력을 받지 않는다.
     pairs=[]
     for key in FIELDS:
         value=f"JSON_EXTRACT({source},'$.{key}')"

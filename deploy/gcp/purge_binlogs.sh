@@ -1,5 +1,5 @@
 #!/bin/bash
-# Destructive to binlog history, not table data. Requires a verified pre-repair snapshot.
+# 바이너리 로그 이력은 삭제하지만 테이블 데이터는 삭제하지 않는다. 검증된 복구 전 스냅샷이 필요하다.
 set -Eeuo pipefail
 [[ ${1:-} == --snapshot-confirmed ]] || {
     echo '검증된 복구 스냅샷이 있는 단일 Paper DB에서만 --snapshot-confirmed로 실행하세요.' >&2

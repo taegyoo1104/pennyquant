@@ -1,5 +1,5 @@
 #!/bin/bash
-# Explicit pre-open switch after updating the reviewed image; never resets a ledger.
+# 검토한 이미지로 업데이트한 뒤 장 시작 전에 명시적으로 전환한다. 원장은 초기화하지 않는다.
 set -Eeuo pipefail
 umask 077
 [[ $EUID == 0 && $(hostname -s) == sessionquant-paper && $(cat /sys/class/dmi/id/product_name 2>/dev/null) == 'Google Compute Engine' ]] || { echo '운영 VM sessionquant-paper에서 sudo로 실행하세요.' >&2; exit 1; }
@@ -51,7 +51,7 @@ sq_stopped=1
 systemctl stop sessionquant.service
 "${compose[@]}" stop -t 180 app < /dev/null
 "${compose[@]}" up -d --wait --wait-timeout 180 db < /dev/null
-# Check ORIGINAL env/namespace after the writer has stopped, including WARMING starts.
+# WARMING 상태의 시작을 포함해 쓰기 프로세스가 중지된 뒤 원래 환경과 네임스페이스를 확인한다.
 "${compose[@]}" run --rm --no-deps -T app python - --stopped < deploy/gcp/update_guard.py
 "${compose[@]}" run --rm --no-deps -T app python - probe-target < "$helper"
 sq_before=$(cat /etc/sessionquant/backup-status 2>/dev/null || true)

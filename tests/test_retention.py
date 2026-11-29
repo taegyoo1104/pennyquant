@@ -64,12 +64,12 @@ def test_imported_timestamp_must_prove_expiry_even_with_old_receipt(timestamp, e
 
 
 @pytest.mark.parametrize('now,expected', [
-    ('2026-11-20T04:59:59Z', '2026-11-20T04:59:59Z'),  # Nov19 postclose NY
-    ('2026-11-20T05:00:00Z', '2026-11-20T05:00:00Z'),  # Nov20 midnight NY
+    ('2026-11-20T04:59:59Z', '2026-11-20T04:59:59Z'),  # 뉴욕 시각 11월 19일 장 마감 후
+    ('2026-11-20T05:00:00Z', '2026-11-20T05:00:00Z'),  # 뉴욕 시각 11월 20일 자정
     ('2026-11-20T18:00:00Z', '2026-11-20T05:00:00Z'),
     ('2026-11-20T21:05:00Z', '2026-11-20T21:05:00Z'),
-    ('2026-07-20T15:00:00Z', '2026-07-20T04:00:00Z'),  # daylight saving
-    ('2026-11-27T18:05:00Z', '2026-11-27T18:05:00Z'),  # early close
+    ('2026-07-20T15:00:00Z', '2026-07-20T04:00:00Z'),  # 일광 절약 시간
+    ('2026-11-27T18:05:00Z', '2026-11-27T18:05:00Z'),  # 조기 폐장
 ])
 def test_intraday_cutoff_preserves_current_session_until_market_close(now, expected):
     from sessionquant.models import utc
@@ -95,7 +95,7 @@ def test_pruned_recording_cannot_be_exported_as_complete(tmp_path):
             with pytest.raises(ValueError, match='정리된 재현 자료'):
                 export_recording(repo, tmp_path/'export', run_id=run)
             assert not (tmp_path/'export').exists()
-        # A different run reaches the normal validation, not the pruning guard.
+        # 다른 실행은 가지치기 방어 검사를 통과해 일반 검증에 도달한다.
         with pytest.raises(ValueError, match='지정한 실행 시작 기록'):
             export_recording(repo, tmp_path/'export', run_id='today')
 

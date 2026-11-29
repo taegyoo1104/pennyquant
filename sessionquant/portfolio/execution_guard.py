@@ -1,4 +1,4 @@
-"""Runtime execution checks with recorded outcomes; strategy clocks stay unchanged."""
+"""전략 시각을 유지하면서 런타임 체결 검사와 그 결과를 기록한다."""
 from ..models import utc
 from .session import SessionExitManager
 
@@ -57,8 +57,8 @@ class BuyExecutionGuard:
             self.overflow_count += 1
             return {**result, 'reason': 'runtime_execution_check_limit'}
         if self.recorded is not None:
-            # An altered strategy may reach a different order or sequence. Its
-            # execution must not borrow another order's recorded permission.
+            # 변경된 전략은 다른 주문이나 순서에 도달할 수 있으므로
+            # 실행 시 다른 주문에 기록된 허용 결과를 사용해서는 안 된다.
             index = len(self.checks)
             row = self.recorded[index] if isinstance(self.recorded, list) and index < len(self.recorded) else None
             if not isinstance(self.recorded, list) or len(self.recorded) > MAX_CHECKS:
@@ -102,7 +102,7 @@ class BuyExecutionGuard:
 
 
 class SellExecutionGuard(BuyExecutionGuard):
-    """Exit checks do not inherit entry windows, buy halts or entry eligibility."""
+    """청산 검사에는 진입 시간대·매수 중단·진입 적격성 조건을 적용하지 않는다."""
     def _reason(self, order, quote, checked_at, decision_at):
         if checked_at < decision_at or (self.last_checked_at and checked_at < self.last_checked_at):
             return 'runtime_clock_rollback'

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run only on the restored operating VM, with offline maintenance already prepared.
+# 오프라인 유지보수 준비가 끝난 복원된 운영 VM에서만 실행한다.
 set -Eeuo pipefail
 [[ $EUID == 0 && ${1:-} == --snapshot-confirmed ]] || {
     echo '사용법: sudo bash deploy/gcp/apply_storage_fix.sh --snapshot-confirmed' >&2; exit 1;
@@ -10,7 +10,7 @@ set -Eeuo pipefail
 cd /opt/sessionquant
 compose=(docker compose -f deploy/gcp/compose.yaml)
 [[ $("${compose[@]}" ps --status running --services app) != app ]] || { echo '앱이 실행 중입니다.' >&2; exit 1; }
-# Skip the maintenance override on repeat execution once log_bin=0 was verified.
+# log_bin=0을 확인한 뒤 재실행할 때는 유지보수 재정의를 건너뛴다.
 if [[ ! -e /etc/sessionquant/binlog-disabled-verified ]]; then
     "${compose[@]}" -f deploy/gcp/compose.maintenance.yaml up -d --wait --wait-timeout 180 db < /dev/null
     bash deploy/gcp/purge_binlogs.sh --snapshot-confirmed < /dev/null
@@ -22,7 +22,7 @@ logging=$("${compose[@]}" exec -T db sh -c \
 install -m 600 /dev/null /etc/sessionquant/binlog-disabled-verified
 python3 deploy/gcp/storage_check.py --minimum-mib 2048
 bash deploy/gcp/backup.sh < /dev/null
-# Recovery patches make a working-tree build distinct from the base commit.
+# 복구 패치가 적용된 작업 트리 빌드는 기준 커밋과 구분된다.
 sq_build_revision=$(git rev-parse HEAD 2>/dev/null || true)
 docker build --build-arg "SQ_BUILD_REVISION=$sq_build_revision" --build-arg SQ_BUILD_SOURCE=working_tree \
     -t sessionquant:local . < /dev/null
@@ -33,7 +33,7 @@ for path in deploy/gcp/sessionquant*.service deploy/gcp/sessionquant*.timer; do
     if [[ -L "$target" && $(readlink "$target") == /dev/null ]]; then rm -- "$target"; fi
     install -m 644 "$path" "$target"
 done
-# This unit is created transiently by start.sh; remove only our offline mask.
+# 이 유닛은 start.sh가 임시로 생성한다. 여기서 설정한 오프라인 마스크만 제거한다.
 if [[ -L /etc/systemd/system/sessionquant-market-close.service && $(readlink /etc/systemd/system/sessionquant-market-close.service) == /dev/null ]]; then
     rm /etc/systemd/system/sessionquant-market-close.service
 fi

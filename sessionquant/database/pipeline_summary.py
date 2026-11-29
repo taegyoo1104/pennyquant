@@ -1,7 +1,7 @@
-"""Small pipeline list rows, maintained with the source transaction.
+"""원본 트랜잭션과 함께 유지하는 작은 파이프라인 목록 행.
 
-Existing payloads are not rewritten or scanned during installation. Recent
-legacy rows without a valid summary use the original bounded projection.
+설치 중에는 기존 페이로드를 다시 쓰거나 검사하지 않는다. 유효한 요약이 없는
+최근 기존 행에는 원래의 제한된 투영을 사용한다.
 """
 import logging
 
@@ -35,8 +35,8 @@ def install(repo):
         existing = {row[0] for row in rows}
         insert = (f'INSERT INTO {TABLE}(source_seq,namespace,source_updated_at,version,summary) '
                   f'VALUES(NEW.seq,NEW.namespace,NEW.updated_at,1,{expression("mysql", "NEW.payload")})')
-        # Install UPDATE first so a partially installed INSERT trigger cannot
-        # leave stale summaries after writes by an older application version.
+        # 부분적으로 설치된 INSERT 트리거가 구버전 애플리케이션의 쓰기 이후
+        # 오래된 요약을 남기지 않도록 UPDATE 트리거를 먼저 설치한다.
         for name, event in zip(TRIGGERS, ('UPDATE', 'INSERT')):
             if name in existing:
                 continue
@@ -45,7 +45,7 @@ def install(repo):
             try:
                 repo._execute(f'CREATE TRIGGER {name} AFTER {event} ON pq_pipeline_status FOR EACH ROW {body}')
             except Exception as exc:
-                if getattr(exc, 'code', None) != 1359:  # another initializer installed it
+                if getattr(exc, 'code', None) != 1359:  # 다른 초기화 작업이 이미 설치했다.
                     raise
     except Exception as exc:
         if getattr(exc, 'code', None) not in OPTIONAL_ERRORS:
@@ -81,8 +81,8 @@ def recent(repo, limit):
             "WHERE namespace=%s ORDER BY seq DESC LIMIT %s", (repo.namespace, limit), fetch='all')
         return [summary(row[0]) for row in reversed(rows)]
 
-    # Select the display window before joining. Old, missing, or invalid
-    # summaries cannot cause a scan of the entire source history.
+    # 조인하기 전에 표시 범위를 선택한다. 오래되었거나 누락되었거나 잘못된
+    # 요약 때문에 전체 원본 이력을 검사하는 일이 없어야 한다.
     keys = repo._execute('SELECT seq FROM pq_pipeline_status FORCE INDEX (ix_namespace_seq) '
         'WHERE namespace=%s ORDER BY seq DESC LIMIT %s', (repo.namespace, limit), fetch='all')
     if not keys:
@@ -111,10 +111,10 @@ def recent(repo, limit):
 
 
 def backfill_page(repo, ids):
-    """Explicit maintenance only: derive at most ten missing summaries.
+    """명시적인 유지보수 전용으로, 누락된 요약을 최대 10개 생성한다.
 
-    Source locks keep direct SQL/old writers consistent with this projection;
-    already current summaries are never projected from the large source body.
+    원본 잠금으로 직접 SQL을 실행하거나 구버전 프로그램이 쓸 때에도 이 투영과
+    일관성을 유지한다. 이미 최신인 요약은 큰 원본 본문에서 다시 투영하지 않는다.
     """
     ids = list(dict.fromkeys(ids))
     if not ids or len(ids) > 10 or any(type(seq) is not int or seq < 1 for seq in ids):

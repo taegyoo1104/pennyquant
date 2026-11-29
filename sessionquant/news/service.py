@@ -1,4 +1,4 @@
-"""Candidate-scoped SEC/RSS evidence with delayed Alpaca as auxiliary input."""
+"""후보 종목 범위의 SEC/RSS 증거를 수집하며 지연된 Alpaca 자료는 보조 입력으로 사용한다."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -155,8 +155,8 @@ class NewsService:
             if source.cik:
                 try:
                     filings = await self._request('sec:'+symbol,lambda:self.sec_client.submissions(source.cik))
-                    # This symbol association comes from SEC's submissions response,
-                    # never from the candidate/query or model's interpretation.
+                    # 이 종목 연결 정보는 SEC의 submissions 응답에서 가져오며
+                    # 후보·검색어 또는 모델 해석에서 추론하지 않는다.
                     matching = [filing for filing in filings if symbol in filing.symbols
                                 and filing.published_at is not None and utc(filing.published_at) <= now
                                 and (now - utc(filing.published_at)).total_seconds() <= self.analyzer.max_age_hours * 3600]
@@ -204,7 +204,7 @@ class NewsService:
                             results.append(await self._analyze(event, symbol, "alpaca", False, now))
             except (httpx.HTTPError, RuntimeError, ValueError, TypeError, KeyError) as exc:
                 self._issue("alpaca", "", exc)
-        # Bound memory without changing first availability of cached SEC documents.
+        # 캐시된 SEC 문서의 최초 사용 가능 시각을 바꾸지 않고 메모리 사용량을 제한한다.
         while len(self._events) > 5000:
             self._events.pop(next(iter(self._events)))
         while len(self._documents) > 1000:

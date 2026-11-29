@@ -47,6 +47,6 @@ if __name__ == '__main__':
     try:
         upload(sys.argv[1], Path('/etc/sessionquant/backup-bucket').read_text().strip())
     except Exception as exc:
-        # Exception text may contain remote details; never print credentials or bodies.
+        # 예외 메시지에는 원격 시스템의 세부 정보가 들어갈 수 있으므로 인증정보나 본문을 출력하지 않는다.
         print('백업 업로드 실패:', type(exc).__name__, file=sys.stderr)
         raise SystemExit(1)

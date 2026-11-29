@@ -1,4 +1,4 @@
-"""Shared domain objects. All event/receipt times must be timezone-aware UTC."""
+"""공유 도메인 객체. 모든 이벤트·수신 시각은 시간대 정보가 있는 UTC여야 한다."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
@@ -37,7 +37,7 @@ def symbol_valid(value: str) -> None:
 @dataclass(frozen=True)
 class Bar:
     symbol: str
-    timestamp: datetime  # bar CLOSE time; never the opening time
+    timestamp: datetime  # 봉의 종료 시각이며 시작 시각이 아니다
     received_at: datetime
     open: float
     high: float
@@ -99,7 +99,7 @@ class StockSnapshot:
     dilution_risk: bool = False
 
     def __post_init__(self):
-        # Scanner records explicit rejection reasons for absent/bad indicators.
+        # 탐색기는 지표 누락·오류에 대한 명확한 제외 사유를 기록한다.
         if type(self.corporate_action) is not bool or type(self.dilution_risk) is not bool:
             raise ValueError("risk flags must be booleans")
 
@@ -127,7 +127,7 @@ class NewsEvent:
 
 @dataclass(frozen=True)
 class Classification:
-    sentiment: str  # positive / negative / neutral / uncertain
+    sentiment: str  # positive(긍정) / negative(부정) / neutral(중립) / uncertain(불확실)
     event_type: str
     reason: str
     exclude: bool = False
@@ -220,8 +220,8 @@ def jsonable(value: Any) -> Any:
     if hasattr(value, "__dataclass_fields__"):
         if isinstance(value, type):
             raise TypeError('jsonable requires a dataclass instance')
-        # Convert immutable domain fields directly; asdict first deep-copies every
-        # datetime/ZoneInfo before the same recursive JSON traversal.
+        # 불변 도메인 필드는 직접 변환한다. asdict는 같은 재귀 JSON 순회 전에
+        # 모든 datetime·ZoneInfo를 먼저 깊은 복사하므로 사용하지 않는다.
         return {f.name: jsonable(getattr(value, f.name)) for f in fields(value)}
     if isinstance(value, Decimal):
         if not value.is_finite():

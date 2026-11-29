@@ -1,4 +1,4 @@
-"""Operational recording bounds must not change financial or recovery results."""
+"""운영 기록의 범위 제한이 재무 결과나 복구 결과를 바꾸어서는 안 된다."""
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import json
@@ -34,7 +34,7 @@ def test_sampling_quota_restart_and_new_york_day(tmp_path):
     try:
         assert not due(r,policy,'frame',NOW+timedelta(hours=7),urgent=True)
         assert not store(r,policy,'research_events',row(3),'frame',NOW+timedelta(hours=7),urgent=True)
-        # UTC midnight still belongs to the previous New York day.
+        # UTC 자정은 뉴욕 기준으로 여전히 전날에 해당한다.
         assert not due(r,policy,'frame',datetime(2026,11,25,0,tzinfo=timezone.utc))
         assert store(r,policy,'research_events',row(3),'frame',datetime(2026,11,25,5,tzinfo=timezone.utc))
         assert r.get_control(BUDGET)['records']==1

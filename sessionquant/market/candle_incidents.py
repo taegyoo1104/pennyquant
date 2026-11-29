@@ -1,4 +1,4 @@
-"""Small, sampled delay evidence. No raw candles, bodies or unbounded journal."""
+"""소량으로 표본 추출한 지연 근거이며 원본 봉, 본문이나 무제한 원장은 저장하지 않는다."""
 from datetime import timedelta
 import json
 import logging
@@ -16,7 +16,7 @@ MAX_BYTES = 256 * 1024
 
 
 def encoded(value):
-    # Match the repository's JSON spacing so the storage bound includes it.
+    # 저장 크기 제한에 공백도 포함되도록 저장소의 JSON 공백 형식을 맞춘다.
     return json.dumps(value, ensure_ascii=False, allow_nan=False).encode('utf-8')
 
 
@@ -43,7 +43,7 @@ class CandleIncidents:
         self.next_at = None
 
     def observe(self, state, performance, now, *, priority=()):
-        """Normal cycles do no extra DB work; failed recording never stops trading."""
+        """정상 주기에는 추가 DB 작업을 하지 않으며 기록 실패로 거래를 중지하지 않는다."""
         now = utc(now)
         if self.next_at is not None and now < self.next_at:
             return
@@ -51,7 +51,7 @@ class CandleIncidents:
             event = self._event(state, performance, now, priority)
             if event is None:
                 return
-            # Also throttle failures: diagnostics must not hammer an unhealthy DB.
+            # 실패에도 빈도 제한을 적용하여 진단 때문에 불안정한 DB에 부하가 몰리지 않게 한다.
             self.next_at = now + timedelta(seconds=INTERVAL)
             if not self.loaded:
                 saved = self.repo.get_control(CONTROL, {}) or {}
@@ -62,7 +62,7 @@ class CandleIncidents:
                 if last and utc(last) + timedelta(seconds=INTERVAL) > now:
                     self.next_at = utc(last) + timedelta(seconds=INTERVAL)
                     return
-            # One small control lookup only on a sampled anomaly, never per tick.
+            # 매 틱이 아니라 표본으로 선택한 이상 징후에서만 작은 제어 조회를 한 번 수행한다.
             frame = self.repo.get_control('portfolio_selection_v1', {}) or {}
             rows = {r.get('symbol'): r for r in frame.get('rows', []) if isinstance(r, dict)}
             for item in event['symbols']:

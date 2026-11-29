@@ -30,7 +30,7 @@ class FetchBlocked(ValueError):
 
 
 def robots_entries(parser):
-    """Select the most specific matching product-token groups, then the wildcard group."""
+    """일치하는 제품 토큰 그룹 중 가장 구체적인 그룹을 선택하고, 없으면 와일드카드 그룹을 선택한다."""
     token=AGENT.split('/')[0].lower()
     matching=[(max((len(agent) for agent in entry.useragents if agent.lower() in token),default=0),entry)
               for entry in parser.entries if entry.applies_to(AGENT)]
@@ -41,8 +41,8 @@ def robots_entries(parser):
 
 
 def robots_allowed(parser,url):
-    # RobotFileParser's first-prefix match can let "Allow: /" hide a longer Disallow.
-    # Apply the longest matching path rule, including wildcard and end anchors.
+    # RobotFileParser는 첫 접두사를 선택하므로 "Allow: /"가 더 긴 Disallow를 가릴 수 있다.
+    # 와일드카드와 끝 앵커를 포함해 일치하는 경로 중 가장 긴 규칙을 적용한다.
     parsed=urlsplit(url);path=unquote(parsed.path or '/')+('?' + unquote(parsed.query) if parsed.query else '')
     matches=[]
     for entry in robots_entries(parser):

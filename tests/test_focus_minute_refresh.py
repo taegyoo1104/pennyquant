@@ -1,4 +1,4 @@
-"""The websocket focus must not wait five collector turns for current bars."""
+"""웹소켓 집중 대상이 현재 봉을 받기 위해 수집기 5회 순환을 기다려서는 안 된다."""
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
@@ -32,7 +32,7 @@ async def test_websocket_profile_refreshes_all_ten_focus_bars_in_one_turn(tmp_pa
         assert {b.symbol for b in delivered} == focus
         assert not [row for row in client.calls if row[0] == 'quote']
         assert manager.state['last_cycle_calls'] <= source.max_api_calls
-        # Same minute: do not repeatedly fetch the same completed bar.
+        # 같은 분 구간에서는 동일한 확정봉을 반복해서 가져오지 않는다.
         client.calls.clear()
         await source.poll([])
         assert not [row for row in client.calls if row[0] == 'candles']
@@ -52,7 +52,7 @@ async def test_websocket_candle_attempts_stay_fair_when_deadline_crosses_minute(
     class Client(Market):
         async def candles(self, symbol, **kwargs):
             result = await super().candles(symbol, **kwargs)
-            elapsed[0] += 5  # Only one call fits in each five-second window.
+            elapsed[0] += 5  # 각 5초 구간에서는 호출을 한 번만 수행할 수 있다.
             return result
 
     try:
@@ -65,8 +65,8 @@ async def test_websocket_candle_attempts_stay_fair_when_deadline_crosses_minute(
             history_pages_per_cycle=0, watchlist_candles_per_cycle=0)
         for _ in range(10):
             await source.poll([])
-            # Simulate unrelated work between rounds. All symbols are due again,
-            # so sorting by identical stream-visit times would starve later names.
+            # 회차 사이에 관련 없는 작업을 시뮬레이션한다. 모든 종목의 조회 시점이 다시 도래하므로,
+            # 동일한 스트림 조회 시각으로 정렬하면 뒤쪽 종목이 계속 밀리게 된다.
             elapsed[0] += 60
         fetched = [symbol for kind, symbol in client.calls if kind == 'candles']
         assert len(fetched) == 10

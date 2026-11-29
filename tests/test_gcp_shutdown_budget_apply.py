@@ -1,4 +1,4 @@
-"""Host-only installer tests; all paths and systemd calls use disposable doubles."""
+"""호스트 전용 설치기 테스트이며 모든 경로와 systemd 호출에 일회용 대역을 사용한다."""
 import importlib.util
 import json
 import os
@@ -53,11 +53,11 @@ def old_body(name):
 
 
 class Systemd:
-    """Model systemd coldplug: reload rebases OnActiveSec, not OnBootSec.
+    """systemd coldplug를 모델링한다. 재로드는 OnActiveSec의 기준을 다시 잡지만 OnBootSec은 유지한다.
 
-    Unit activation timestamps survive a reload. This matches timer_coldplug /
-    timer_enter_waiting and unit_notify in systemd 255/257, unlike the former
-    constant-deadline double that masked the production failure.
+    유닛 활성화 시각은 재로드 후에도 유지된다. 이는 운영 실패를 가렸던 기존의
+    고정 기한 대역과 달리 systemd 255/257의 timer_coldplug /
+    timer_enter_waiting 및 unit_notify 동작과 일치한다.
     """
     def __init__(self, root):
         self.root = root
@@ -164,12 +164,12 @@ def test_live_install_preserves_timers_app_and_recovery_copy_and_is_repeatable(i
         assert path.read_bytes() == body
         assert path.stat().st_mode & 0o777 == (0o755 if path.suffix == ".sh" else 0o644)
     assert (root / patch.DROPIN).read_bytes() == patch.DROPIN_BODY
-    assert patch.DROPIN.startswith("run/")  # today's override expires with the VM boot
-    assert patch.TIMER_DROPIN.startswith("run/systemd/transient/")  # expires when the current timer is replaced
+    assert patch.DROPIN.startswith("run/")  # 오늘의 재정의 설정은 VM 부팅 시 만료된다.
+    assert patch.TIMER_DROPIN.startswith("run/systemd/transient/")  # 현재 타이머를 교체하면 만료된다.
     assert (root / "etc/systemd/system/sessionquant-cost-guard.service").read_bytes() == payloads["sessionquant-cost-guard.service"]
     second = apply(installed)
     assert second != backup
-    # Only reads + daemon reload; no start/restart, Docker, DB or timer rewrites.
+    # 조회와 데몬 재로드만 수행하며 시작/재시작, Docker, DB 작업이나 타이머 재작성은 하지 않는다.
     assert all(call[:2] in (["systemctl", "show"], ["systemctl", "daemon-reload"],
                            ["busctl", "get-property"], ["systemd-detect-virt"]) for call in systemd.calls)
     assert not list(root.rglob("*.timer"))
@@ -283,8 +283,8 @@ def test_failed_legacy_attempt_restores_original_exact_deadline(installed):
     saved = root / patch.BACKUP_ROOT / "shutdown-budget-legacy" / "manifest.json"
     saved.parent.mkdir(parents=True)
     saved.write_text(json.dumps({"state": "ROLLED_BACK", "timer_deadlines": original}))
-    # The failed installer reloaded once to apply and once to roll back files.
-    # Neither reload restores the original OnActiveSec deadline by itself.
+    # 실패한 설치기는 파일 적용 시 한 번, 롤백 시 한 번 재로드했다.
+    # 어느 재로드도 그 자체로 원래 OnActiveSec 기한을 복원하지 못한다.
     systemd(["systemctl", "daemon-reload"])
     systemd(["systemctl", "daemon-reload"])
     assert systemd.scheduled["market"] > original["sessionquant-market-close.timer"]
@@ -294,7 +294,7 @@ def test_failed_legacy_attempt_restores_original_exact_deadline(installed):
     report = json.loads((backup / "manifest.json").read_text())
     assert report["timer_deadlines"] == original
     assert report["timer_before"]["sessionquant-market-close.timer"]["scheduled"] > original["sessionquant-market-close.timer"]
-    # Future reloads, including unrelated maintenance, no longer postpone it.
+    # 관련 없는 유지보수를 포함한 이후의 재로드에서도 더는 기한이 연기되지 않는다.
     for _ in range(3):
         systemd(["systemctl", "daemon-reload"])
     assert systemd.scheduled["market"] == original["sessionquant-market-close.timer"]
@@ -302,8 +302,8 @@ def test_failed_legacy_attempt_restores_original_exact_deadline(installed):
 
 def test_reported_production_drift_does_not_replace_the_original_close_deadline(installed):
     root, _, _, systemd = installed
-    # User's Nov 20 diagnostic: the receipt was already later than the initial
-    # arm, and the failed apply + rollback moved it another 17m32.924829s.
+    # 사용자의 11월 20일 진단: 확인 기록은 이미 최초 타이머 설정보다 늦었고,
+    # 실패한 적용과 롤백으로 17분 32.924829초 더 밀렸다.
     systemd.monotonic = 11500_000_000_000
     systemd.started = 8_186_743_880
     systemd.values["market"] = 48_289_000_000
@@ -314,7 +314,7 @@ def test_reported_production_drift_does_not_replace_the_original_close_deadline(
         "sessionquant-market-close.timer": 58_235_527_354,
         "sessionquant-cost-guard.timer": 72_000_000_000}}))
     apply(installed)
-    assert systemd.scheduled["market"] == 56_475_743_880  # original activation + 13h24m49s
+    assert systemd.scheduled["market"] == 56_475_743_880  # 최초 활성화 시각 + 13시간 24분 49초
     assert systemd.scheduled["cost"] == 72_000_000_000
 
 

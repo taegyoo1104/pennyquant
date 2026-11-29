@@ -1,4 +1,4 @@
-"""Uncertain projection worker shutdown must block lifecycle and standalone backup."""
+"""투영 작업자의 종료 여부가 불확실하면 수명주기 작업과 독립 백업을 차단해야 한다."""
 import os
 from pathlib import Path
 import subprocess

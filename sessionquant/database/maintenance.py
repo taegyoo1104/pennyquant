@@ -1,9 +1,9 @@
-"""Continuous stopped-runtime retention; a backup grant never survives its lease.
+"""실행기를 중지한 상태에서 보관 기간 정리를 계속하며 백업 권한은 잠금 임대가 끝나면 소멸한다.
 
-The ordinary one-hour receipt rule is unchanged. A maintenance run verifies it
-once, freezes its cutoff, and holds the same MySQL engine lease/connection until
-completion or its finite deadline. The in-memory grant cannot be resumed from a
-file, reused by a new process, or carried over a connection/server restart.
+일반적인 1시간 백업 증빙 규칙은 그대로 유지한다. 유지보수 작업은 이를 한 번 검증하고
+정리 기준 시각을 고정한 뒤 완료되거나 유한한 마감 시각에 도달할 때까지 동일한 MySQL
+엔진 잠금 임대와 연결을 유지한다. 메모리의 권한은 파일에서 재개하거나 새 프로세스가
+재사용할 수 없으며 연결이나 서버를 재시작한 뒤에도 유지할 수 없다.
 """
 from contextlib import closing
 from dataclasses import replace
@@ -50,8 +50,8 @@ class ContinuousBackup:
         self.identity = repo._execute('SELECT CONNECTION_ID(),@@server_uuid', fetch='one')
         self.control = self._control()
         self.active = True
-        # Adaptive read sizes belong to this connection/lease, not a persisted
-        # permission grant. Do not reset them at each 90-second pass.
+        # 적응형 읽기 크기는 저장된 권한이 아니라 이 연결과 잠금 임대에 귀속된다.
+        # 90초 단위 작업을 시작할 때마다 초기화하지 않는다.
         self.read_sizes = {}
         self.verify(repo, policy, self.now)
 
@@ -84,7 +84,7 @@ class MaintenanceDeadline(TimeoutError):
 
 
 def run(repo, policy, receipt, *, seconds=2700, now=None, clock=monotonic, progress=None):
-    """Bounded retries keep committed cursors, never skip a failed source row."""
+    """제한된 재시도는 커밋된 커서를 유지하며 실패한 원본 행을 절대 건너뛰지 않는다."""
     if not policy.enabled:
         result = prune_expired(repo, policy, apply=True, receipt=receipt, now=now, clock=clock)
         if progress:
@@ -96,8 +96,8 @@ def run(repo, policy, receipt, *, seconds=2700, now=None, clock=monotonic, progr
         totals = {'scanned': 0, 'eligible': 0, 'deleted': 0}
         completed, table_totals, details, history = set(), {}, {}, []
         failures, passes, error_count, last = 0, 0, 0, None
-        # An old cursor's cutoff may differ. Start a complete proof of this
-        # frozen cutoff; previously deleted source rows stay deleted.
+        # 이전 커서의 기준 시각은 다를 수 있다. 이번에 고정한 기준 시각에 대해
+        # 전체 검증을 시작하며 이미 삭제한 원본 행은 삭제된 상태로 둔다.
         repo.set_control(CURSORS, {})
         try:
             while clock() < grant.deadline:
@@ -149,8 +149,8 @@ def run(repo, policy, receipt, *, seconds=2700, now=None, clock=monotonic, progr
                     break
             if last is None:
                 raise ValueError('자료를 검사하기 전에 정리 시간이 종료됐습니다.')
-            # COMPLETE requires every table scanned under one frozen cutoff and
-            # the same live lease; optional sample statistics cannot prove it.
+            # COMPLETE 판정에는 고정된 하나의 기준 시각과 동일한 유효 잠금 임대로
+            # 모든 테이블을 검사해야 한다. 선택적인 표본 통계로는 이를 입증할 수 없다.
             if result['status'] == 'COMPLETE' and result['eligible'] != result['deleted']:
                 result['status'] = 'PARTIAL'
                 result['observability']['stop_reason'] = 'ROWS_CHANGED'

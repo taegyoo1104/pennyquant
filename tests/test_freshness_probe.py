@@ -83,7 +83,7 @@ def test_snapshot_preserves_different_producer_times_and_rvol_boundaries():
     result=summarize(controls,now)
     row=result['symbols'][0]
     assert row['evaluation_age_seconds']==40
-    assert row['strategy_rvol_saved']==1.2  # Saved evidence, not renewed by this probe.
+    assert row['strategy_rvol_saved']==1.2  # 저장된 근거이며 이 점검으로 갱신하지 않는다.
     assert row['strategy_rvol_status']=='EXPERIMENTAL_UNVERIFIED'
     assert row['strategy_volume']['cutoff_at']=='2026-11-18T15:40:00+00:00'
     assert row['minute_volume']['cutoff_at']=='2026-11-18T15:41:00+00:00'

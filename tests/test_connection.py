@@ -30,7 +30,7 @@ async def execute(handle, symbol="AAPL"):
         adapter = TossMarketClient(CLIENT_ID, CLIENT_SECRET, client=http)
         adapter.limiter.interval = 0
         result = await check_toss(symbol, client=adapter)
-        assert not http.is_closed  # injected client remains caller-owned
+        assert not http.is_closed  # 주입한 클라이언트의 소유권은 호출자에게 남는다.
         assert_no_secrets(result)
         return result
 

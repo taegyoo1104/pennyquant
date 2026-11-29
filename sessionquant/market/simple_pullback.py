@@ -1,4 +1,4 @@
-"""Versioned, inspectable three-rule Paper strategy. No claim of profitability."""
+"""버전을 관리하고 검토할 수 있는 3개 규칙의 Paper 전략이며 수익성을 주장하지 않는다."""
 from .bars import contiguous
 
 NAME = 'pullback_simple'
@@ -6,7 +6,7 @@ VERSION = 'simple-pullback-v1'
 
 
 def progress(data):
-    """Describe the latest CLOSED-bar shape, not a latched historical checklist."""
+    """과거의 충족 상태를 고정한 점검표 대신 최신 확정봉의 형태를 설명한다."""
     bars, upper=list(data.five),list(data.fifteen)
     result={'stage':'DATA_WAIT','path':'확정봉 자료 확인 중','correction_bars':0,
         'five_at':bars[-1].timestamp.isoformat() if bars else None,
@@ -15,8 +15,8 @@ def progress(data):
     if len(bars)<2 or len(upper)<2 or not contiguous(bars,5) or not contiguous(upper[-2:],15):return result
     if upper[-1].close<=upper[-2].close:
         return {**result,'stage':'TREND_MISSING','path':'상승 조건 미충족 · 매수 대기'}
-    # Include the newest candle while a correction is forming; the signal rule
-    # instead excludes the newest candle because it tests that candle as rebound.
+    # 조정이 형성되는 동안에는 최신 봉을 포함한다. 반면 신호 규칙에서는 해당 봉을
+    # 반등 여부 검사 대상으로 사용하므로 최신 봉을 제외한다.
     end=len(bars)-1 if bars[-1].close<=bars[-2].close else len(bars)-2
     start=end
     while start>0 and bars[start].close<=bars[start-1].close:start-=1
@@ -42,7 +42,7 @@ def inspect_pattern(data):
     if len(bars)<15 or len(upper)<2 or not data.atr14 or not contiguous(bars,5):
         return {'version':VERSION,'status':'UNAVAILABLE','checks':[], 'setup_id':None}
     trend = contiguous(upper[-2:],15) and upper[-1].close > upper[-2].close
-    # A maximal run of non-increasing closes, including at least one strict fall.
+    # 종가가 상승하지 않는 최대 연속 구간이며 엄격한 하락이 최소 한 번 포함되어야 한다.
     end = len(bars)-2
     start = end
     while start>0 and bars[start].close <= bars[start-1].close:

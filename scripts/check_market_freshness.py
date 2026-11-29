@@ -1,7 +1,7 @@
-"""Capture saved market diagnostics; no engine startup, API requests or DB writes.
+"""저장된 시장 진단 정보를 수집하며 엔진 시작, API 요청, DB 쓰기는 수행하지 않는다.
 
-Run inside the app container, including via ``python - < this_file.py`` on an
-older image. Export only bounded, explicit diagnostic fields, never credentials.
+앱 컨테이너 안에서 실행한다. 이전 이미지에서도 ``python - < this_file.py``로
+실행할 수 있다. 범위가 제한되고 명시된 진단 필드만 내보내며 인증정보는 내보내지 않는다.
 """
 import argparse
 from datetime import datetime, timezone
@@ -126,7 +126,7 @@ def summarize(controls, now):
     ranking = {r['symbol']:r for r in rows(selection.get('rows')) if isinstance(r.get('symbol'),str)}
     volumes = {r['symbol']:r for r in rows(history.get('items')) if isinstance(r.get('symbol'),str)}
     evaluated = {r['symbol']:r for r in rows(quality.get('items')) if isinstance(r.get('symbol'),str)}
-    # Include unevaluated focus/watchlist members so a missing evaluation stays visible.
+    # 평가 누락을 확인할 수 있도록 평가하지 않은 집중·관심 종목도 포함한다.
     symbols = list(dict.fromkeys([*evaluated, *focus, *ranking, *volumes]))[:50]
     for symbol in symbols:
         if not isinstance(symbol, str) or not re.fullmatch(r'[A-Z0-9][A-Z0-9.-]{0,14}',symbol):
@@ -191,7 +191,7 @@ def read_controls(config_path):
 
 
 def capture(config_path, samples, interval, *, reader=None, clock=None, wall=None, sleeper=None, output=None):
-    """Bounded observations; a slow read never schedules a burst of catch-up reads."""
+    """관측 횟수를 제한하며 읽기가 늦어져도 밀린 읽기를 한꺼번에 실행하도록 예약하지 않는다."""
     reader, clock = reader or read_controls, clock or time.monotonic
     wall, sleeper = wall or (lambda: datetime.now(timezone.utc)), sleeper or time.sleep
     output = output if output is not None else sys.stdout
@@ -213,7 +213,7 @@ def capture(config_path, samples, interval, *, reader=None, clock=None, wall=Non
             except Exception as exc:
                 elapsed = clock()-tick
                 finished = wall()
-                # Do not print exception text: connection errors can contain a host or user.
+                # 연결 오류에 호스트나 사용자 정보가 포함될 수 있으므로 예외 메시지를 출력하지 않는다.
                 record = {**base, 'status':'FAILED', 'error_type':type(exc).__name__}
                 failed += 1
             else:

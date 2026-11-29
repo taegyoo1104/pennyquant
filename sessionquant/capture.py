@@ -1,4 +1,4 @@
-"""Read-only provider capture to the receipt-ordered JSONL interchange."""
+"""공급자 데이터를 읽기 전용으로 수집해 수신 순서의 JSONL 교환 형식으로 저장한다."""
 from __future__ import annotations
 
 import asyncio
@@ -24,7 +24,7 @@ from .locking import exclusive_lock
 
 @contextmanager
 def capture_file(path: Path):
-    """Allow a follower's empty file, but reject previous data and other writers."""
+    """추적 프로세스의 빈 파일은 허용하되 기존 데이터와 다른 작성자는 거부한다."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with exclusive_lock(str(path) + ".writer.lock", message="Another collector is already writing this output file",
                         error_type=ValueError):
@@ -61,7 +61,7 @@ def _metadata(path: Path, provider: str, *, streaming: bool):
 
 
 async def collect(args) -> None:
-    """Collect one provider per file. No broker write operation is performed."""
+    """파일마다 공급자 하나의 데이터만 수집한다. 브로커에 쓰기 작업을 하지 않는다."""
     output = Path(args.output)
     symbols = [symbol.strip().upper() for symbol in args.symbols.split(",") if symbol.strip()]
     symbols_parameter(symbols)
@@ -127,7 +127,7 @@ async def collect(args) -> None:
                         filings = await client.submissions(args.cik)
                         new_filings = [item for item in filings if item.accession not in seen]
                         if new_filings:
-                            # Preserve missing acceptance timestamps as null, never midnight.
+                            # 누락된 접수 시각은 자정으로 채우지 않고 null로 유지한다.
                             sidecar = output.with_suffix(".filings.jsonl")
                             with sidecar.open("a", encoding="utf-8") as metadata_stream:
                                 for item in new_filings:
@@ -136,7 +136,7 @@ async def collect(args) -> None:
                                     if (news := item.as_news()) is not None:
                                         writer.write("news", news)
                     else:
-                        # --symbols is intentionally NOT applied to a broad RSS feed.
+                        # 여러 종목을 다루는 RSS 피드에는 의도적으로 --symbols를 적용하지 않는다.
                         for news in await client.fetch(args.url, source="RSS", symbols=(), verified=False):
                             if news.id not in seen:
                                 seen.add(news.id)
@@ -148,7 +148,7 @@ async def collect(args) -> None:
         except (CapabilityUnavailable, DataQualityError):
             raise
         except httpx.HTTPStatusError as exc:
-            # Never print request headers, auth bodies, feed query strings or response bodies.
+            # 요청 헤더·인증 본문·피드 쿼리 문자열·응답 본문은 출력하지 않는다.
             raise RuntimeError(f"{args.provider} request failed with HTTP {exc.response.status_code}; verify account access and provider status") from None
         except httpx.RequestError as exc:
             raise RuntimeError(f"{args.provider} connection failed ({type(exc).__name__}); capture stopped") from None

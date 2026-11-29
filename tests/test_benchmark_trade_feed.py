@@ -1,4 +1,4 @@
-"""Real trade-channel contract, bounded charts and disconnected display states."""
+"""실제 체결 채널 규약, 범위가 제한된 차트, 연결 단절 시 표시 상태를 검증한다."""
 import asyncio
 from contextlib import closing
 from copy import deepcopy
@@ -51,7 +51,7 @@ def test_one_minute_coalescing_keeps_the_actual_last_event_not_local_clock():
     assert rows[0][1]=='99.0999'
     before=deepcopy(feed.latest)
     feed.accept(trade(at=NOW+timedelta(milliseconds=999),price='99.0999',received=NOW+timedelta(seconds=1)),feed.segment)
-    assert feed.latest==before  # Receipt of a duplicate cannot renew event time.
+    assert feed.latest==before  # 중복 데이터를 수신해도 이벤트 시각을 갱신할 수 없다.
     feed.accept(trade(at=NOW+timedelta(milliseconds=999),price='99.1',received=NOW+timedelta(seconds=1)),feed.segment)
     assert len(feed.points['SPY'])==1
     assert feed.latest['SPY']['received_at']==before['SPY']['received_at']
@@ -163,7 +163,7 @@ def test_restart_retains_history_without_freshness_and_rejects_old_generation():
     assert restored.snapshot()['points']==snapshot['points'] and not restored.latest
     assert card(restored)['price']=='$99.00' and not card(restored)['price_fresh']
     restored.acknowledged=True
-    restored.accept(trade(),restored.segment)  # Replay cannot create a new session point.
+    restored.accept(trade(),restored.segment)  # 재생으로 새 세션 데이터 지점을 만들 수 없다.
     assert not restored.latest
     restored.clock=lambda:NOW+timedelta(seconds=1)
     restored.accept(trade(at=NOW+timedelta(seconds=1)),feed.segment)
@@ -195,7 +195,7 @@ def test_chart_joins_trade_samples_across_minutes_but_not_reconnects_or_long_gap
         feed.clock=lambda:NOW+timedelta(seconds=seconds)
         feed.accept(trade(at=NOW+timedelta(seconds=seconds),price=price),feed.segment)
     html=benchmark_cards_html([card(feed)])
-    assert html.count('<polyline')==2 and html.count('<circle')==2  # Latest-price dot and halo.
+    assert html.count('<polyline')==2 and html.count('<circle')==2  # 최신 가격을 표시하는 점과 후광.
     assert '빈칸' not in html and '#60a5fa' in html and '#f87171' in html
     feed.invalidate();feed.segment+=1;feed.acknowledged=True;feed.state='CONNECTED'
     feed.clock=lambda:NOW+timedelta(seconds=1)
@@ -211,7 +211,7 @@ def test_price_and_publication_staleness_are_independent_and_no_return_without_c
     feed=ready();feed.accept(trade(),feed.segment)
     assert card(feed)['price_fresh'] and card(feed)['change']=='-1.00%'
     snapshot=feed.snapshot()
-    # Server no longer publishing: cached data is never advertised as live.
+    # 서버가 발행을 중단하면 캐시된 데이터를 실시간으로 표시하지 않는다.
     later=NOW+timedelta(seconds=11)
     assert not benchmark_cards({},later,symbols=['SPY'],stream=snapshot)[0]['price_fresh']
     feed.clock=lambda:NOW+timedelta(seconds=31)
@@ -300,7 +300,7 @@ async def test_preopen_display_prepares_previous_close_with_bounded_reads(tmp_pa
             if stream=='prices':
                 return {'data':[{'symbol':s,'lastPrice':'99','currency':'USD','timestamp':now[0].isoformat()} for s in SYMBOLS]}
             if stream=='candle':
-                assert now[0].hour==14  # No preopen candles are requested.
+                assert now[0].hour==14  # 장전 캔들은 요청하지 않는다.
                 return {'data':{'candles':[]}}
             assert stream=='daily'
             return {'data':{'candles':[{'timestamp':'2026-11-18T21:00:00Z','openPrice':'100',
@@ -317,7 +317,7 @@ async def test_preopen_display_prepares_previous_close_with_bounded_reads(tmp_pa
                        for c in benchmark_cards(view,now[0]))
         calls.clear()
         now[0]=now[0].replace(hour=14,minute=30)
-        # Opening renews the daily reference once after preopen preparation.
+        # 장전 준비를 마친 뒤 개장 시 일일 기준값을 한 번 갱신한다.
         for _ in range(4):await monitor.poll(read)
         assert {s for stream,s in calls if stream=='daily'}==set(SYMBOLS)
         assert repo.all('orders')==[] and repo.all('executions')==[]
@@ -385,7 +385,7 @@ def test_legacy_seconds_restore_as_minutes_without_inventing_missing_history():
 def test_missing_minute_breaks_line_even_if_actual_event_gap_under_ninety_seconds():
     feed = ready()
     for offset in (-61, 0, 60):
-        # 15:58:59, 16:00:00, 16:01:00: the missing 15:59 minute stays blank.
+        # 15:58:59, 16:00:00, 16:01:00: 누락된 15:59 분 구간은 빈 상태로 유지한다.
         at = NOW + timedelta(seconds=offset)
         feed.clock = lambda: at
         feed.accept(trade(at=at), feed.segment)

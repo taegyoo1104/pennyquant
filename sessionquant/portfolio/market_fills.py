@@ -27,8 +27,8 @@ def process_market_quote(broker, quote, now: datetime | None = None, *, max_fill
                 if (reason=='duplicate_or_out_of_order_quote'
                         and order._order_audit().get('sell_fill_timing')=='submission_quote'
                         and order.unfilled_reason.startswith('runtime_')):
-                    # A repeated book after an immediate exit attempt must not
-                    # erase the actual runtime reason that blocked that fill.
+                    # 즉시 청산 시도 후 같은 호가장이 반복되어도 해당 체결을 막은
+                    # 실제 런타임 사유를 지워서는 안 된다.
                     continue
                 order.unfilled_reason = reason
         return []
@@ -50,14 +50,14 @@ def process_market_quote(broker, quote, now: datetime | None = None, *, max_fill
     if quote.symbol in broker.positions:
         broker.positions[quote.symbol].mark_price = bid
     broker.check_daily_loss(now)
-    # A closed order window prevents execution, not valuation of residual shares.
+    # 주문 가능 시간이 끝나면 체결을 막지만 잔여 주식의 평가는 계속한다.
     if schedule is None or not schedule.opens_at <= now < schedule.fractional_deadline:
         return unfilled('outside_fractional_execution_window')
     participation = broker.settings.paper_depth_participation
     depths = {'buy':decimal(quote.ask_size)*participation,'sell':decimal(quote.bid_size)*participation}
     if submission_order is not None:
-        # Reusing a still-fresh decision book never renews its displayed depth.
-        # Fills and their source clocks survive restart in the existing ledger.
+        # 아직 유효한 판단용 호가장을 재사용해도 표시 잔량을 갱신하지 않는다.
+        # 체결과 그 원본 시각은 재시작 후에도 기존 장부에 유지된다.
         side=submission_order.intent.side
         used=sum((fill.qty for fill in broker.fills if fill.symbol==quote.symbol
                   and fill.side==side and fill.quote_timestamp==stamp),ZERO)

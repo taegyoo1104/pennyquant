@@ -1,8 +1,8 @@
-"""Reuse only an unchanged, read-only MySQL snapshot backed up after cleanup.
+"""정리 후 백업한 읽기 전용 MySQL 스냅샷이 변경되지 않은 경우에만 재사용한다.
 
-Host/root helper. Never trusts table row estimates or the absence of trades.
-A DB restart, SQL write, app-file change, missing archive or changed receipt
-invalidates reuse. Normal runtime must invalidate the proof before unsealing.
+호스트의 root용 보조 프로그램이다. 테이블 행 수 추정치나 거래가 없다는 사실만으로 신뢰하지 않는다.
+DB 재시작, SQL 쓰기, 앱 파일 변경, 아카이브 누락 또는 확인 기록 변경은
+재사용을 무효화한다. 일반 실행 환경은 봉인을 해제하기 전에 증빙을 무효화해야 한다.
 """
 from datetime import datetime, timezone
 import hashlib
@@ -28,7 +28,7 @@ def run(args, *, input=None):
 
 
 def sql(statement):
-    # Password stays inside the container, never in argv/output or a receipt.
+    # 비밀번호는 컨테이너 안에만 두고 argv, 출력 또는 확인 기록에 넣지 않는다.
     return run([*COMPOSE, 'exec', '-T', 'db', 'sh', '-c',
                 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N -B'], input=statement+';\n')
 
@@ -49,9 +49,9 @@ def stopped():
 
 
 def process_identity():
-    # Linux process start ticks and the kernel boot ID do not use wall time.
-    # The supported mysql:8.4 image execs mysqld as PID 1. Unknown layouts fail
-    # closed rather than treating a shell/supervisor as the database process.
+    # Linux 프로세스 시작 틱과 커널 부팅 ID는 실제 시각에 의존하지 않는다.
+    # 지원하는 mysql:8.4 이미지는 mysqld를 PID 1로 실행한다. 알 수 없는 구성에서는
+    # 셸이나 감독 프로세스를 데이터베이스 프로세스로 간주하지 않고 차단한다.
     lines = run(['docker', 'exec', 'sessionquant-db-1', 'cat',
                  '/proc/1/stat', '/proc/1/comm', '/proc/sys/kernel/random/boot_id']).splitlines()
     if len(lines) != 3 or lines[1].strip() != 'mysqld':
@@ -61,7 +61,7 @@ def process_identity():
     if (not stat.startswith('1 (mysqld) ') or len(fields) < 20
             or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', boot)):
         raise ValueError('DB 프로세스 시작 정보 형식 확인 실패')
-    ticks = int(fields[19])  # proc(5): field 22; suffix starts at field 3.
+    ticks = int(fields[19])  # proc(5)의 22번째 필드이며, 분리한 뒷부분은 3번째 필드부터 시작한다.
     if ticks <= 0:
         raise ValueError('DB 프로세스 시작 시각 확인 실패')
     return {'boot_id': boot, 'start_ticks': ticks}
@@ -88,8 +88,8 @@ def snapshot():
 
 
 def differences(before, after):
-    # Old wall-clock-only seals cannot be upgraded retrospectively: they did
-    # not capture a process identity before the backup. Require a new seal.
+    # 실제 시각만 기록한 이전 봉인은 백업 전에 프로세스 식별 정보를 수집하지 않았으므로
+    # 사후에 보완할 수 없다. 새로 봉인해야 한다.
     if before.get('clock_version') != 2 or after.get('clock_version') != 2:
         return ['비교 형식 변경: 새 백업 필요']
     changed = []
@@ -152,7 +152,7 @@ def receipt():
 def seal():
     stopped()
     PROOF.unlink(missing_ok=True)
-    # Remember ownership before SET, including a timed-out client/partial seal.
+    # 클라이언트 시간 초과나 부분 봉인의 경우도 처리할 수 있도록 SET 전에 소유권을 기록한다.
     if sql('SELECT @@GLOBAL.super_read_only') == '1' and not SEAL.exists():
         raise ValueError('다른 작업의 DB 쓰기 금지 상태입니다.')
     atomic(SEAL, {'version': 1})

@@ -1,4 +1,4 @@
-"""Intraday maintenance requires an explicit stopped, flat Paper ledger."""
+"""장중 유지보수에는 명시적으로 중지되고 보유 포지션이 없는 Paper 원장이 필요하다."""
 import importlib.util
 from pathlib import Path
 

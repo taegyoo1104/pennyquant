@@ -1,4 +1,4 @@
-"""Opt-in indexed audit selection parity using a disposable real MySQL 8."""
+"""일회용 실제 MySQL 8을 사용해 인덱스 기반 감사 선택의 동등성을 명시적 활성화 방식으로 검증한다."""
 import json
 import os
 
@@ -55,7 +55,7 @@ def test_sparse_attempt_history_has_no_fixed_scan_truncation(mysql_repositories)
                   tuple(v for n in range(6000) for v in (repo.namespace, json.dumps({'id':str(n),'network_attempted':False}))))
     raw(repo, {'id': 'newer-paid', 'network_attempted': True})
     expected = [{'id': 'older-paid', 'network_attempted': True}, {'id': 'newer-paid', 'network_attempted': True}]
-    assert repo.recent_llm_attempts(500) == expected  # no receipt: full correct legacy query
+    assert repo.recent_llm_attempts(500) == expected  # 확인 기록이 없으므로 완전하고 정확한 기존 쿼리를 사용한다.
     assert index.prove_coverage(repo)
     assert repo.recent_llm_attempts(500) == expected
 

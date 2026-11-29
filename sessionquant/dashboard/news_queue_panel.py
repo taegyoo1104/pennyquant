@@ -1,4 +1,4 @@
-"""Explain saved news preparation without claiming that a stale worker is online."""
+"""오래된 작업자가 온라인이라고 주장하지 않고 저장된 뉴스 준비 상태를 설명한다."""
 from datetime import datetime, timezone
 
 from ..models import utc

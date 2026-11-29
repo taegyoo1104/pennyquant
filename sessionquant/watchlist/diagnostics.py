@@ -1,4 +1,4 @@
-"""Explain stored market-cap gaps; optional exact-symbol StockInfo GETs do not repair ranks."""
+"""저장된 시총 누락을 설명하며 선택적으로 수행하는 정확한 종목의 StockInfo GET 조회로 순위를 복구하지 않는다."""
 import os
 from datetime import datetime, timezone
 

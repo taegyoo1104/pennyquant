@@ -1,4 +1,4 @@
-"""Shared instrument checks preserve strict and observed Paper requirements."""
+"""공통 금융상품 검사는 엄격 정책과 관측 기반 Paper 정책의 요구사항을 유지한다."""
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -117,5 +117,5 @@ def test_scan_preserves_blocker_order_and_final_evidence_aggregation(item, eligi
         'universe_unknown_stale_or_nonmember', eligibility_reason, 'quote_missing',
         'closed_bars_missing_or_stale', 'technical_history_incomplete', 'insufficient_liquidity',
         'relative_volume_unknown_or_low', 'eligibility_unverified']
-    # The helper deliberately has no dependency on universe, quotes or indicators.
+    # 이 도우미는 의도적으로 유니버스, 시세, 지표에 의존하지 않는다.
     assert eligibility_blockers('AAPL', verified(), NOW, require_evidence=True) == []

@@ -102,11 +102,10 @@ def replay_session(input_path: Path, db_path: Path, universe_path: Path, *, stra
 
 def batch_events(batch, *, delivered_at: datetime | None = None,
                  last_time: datetime | None = None, delayed_quotes: bool = False) -> list[dict]:
-    """Keep late bars/listing evidence without refreshing their source clocks.
+    """늦게 도착한 봉·상장 근거의 원본 시각을 갱신하지 않고 보관한다.
 
-    REST keeps its legacy watermark behavior. Stream mode explicitly admits late
-    quotes at delivery time; execution still checks original clocks and book IDs.
-    """
+    REST는 기존 처리 기준 시각 동작을 유지한다. 스트림 모드는 전달 시점에
+    늦은 호가를 명시적으로 수용하되 체결은 원래 시각과 호가장 ID를 검사한다."""
     result = [{"kind": "bar", "data": jsonable(x)} for x in batch.bars]
     result += [{"kind":"bar","data":jsonable(x),"restored_at":jsonable(batch.observed_at)}
                for x in getattr(batch,'cached_bars',())]
@@ -189,8 +188,8 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
             from .market_reference.risk import MacroReferenceRiskMonitor
             from .market_reference.settings import reference_settings
             reference_config = reference_settings(config.market_reference)
-            # Informational cards use the optional reference collector, not the
-            # priority trading-data path or the market-direction entry filter.
+            # 정보 카드는 선택적 참고 자료 수집기를 사용하며
+            # 우선 매매 데이터 경로나 시장 방향 진입 필터를 사용하지 않는다.
             include_benchmarks = config.market_filter_enabled or config.focus_selection!='turnover'
             reference_risk = MacroReferenceRiskMonitor(repo,config.macro_reference_filter)
             engine = SessionEngine(repo, universe, strategy=config.strategy, settings=PortfolioSettings(**config.portfolio),
@@ -299,8 +298,8 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
                         next_quote_status=time.monotonic()+10
                     next_quotes=time.monotonic()+2
                 if benchmark_feed and monotonic >= next_benchmarks:
-                    # Publish after the priority trading quotes. Bounded display
-                    # cache only; never inject ETF trades into the strategy engine.
+                    # 우선 매매 호가 뒤에 발행한다. 보관량을 제한한 표시용 캐시이며
+                    # ETF 체결 데이터를 전략 엔진에 주입하지 않는다.
                     repo.set_control(BENCHMARK_VIEW,benchmark_feed.snapshot())
                     next_benchmarks=time.monotonic()+2
                 if market and market_task is None and monotonic >= next_market:

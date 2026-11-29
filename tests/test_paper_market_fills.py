@@ -54,7 +54,7 @@ def test_market_amount_buy_has_no_internal_price_ceiling_even_after_gap(ask):
 
 def test_after_fractional_deadline_marks_remaining_position_without_filling():
     broker=bought()
-    cutoff=NOW.replace(hour=20)  # 15:00 ET: order window closed, regular market still open.
+    cutoff=NOW.replace(hour=20)  # 동부 시각 15:00: 주문 가능 시간은 끝났지만 정규장은 아직 열려 있다.
     qty=broker.positions['AAPL'].qty
     cash=broker.cash
     fills=len(broker.fills)
@@ -63,7 +63,7 @@ def test_after_fractional_deadline_marks_remaining_position_without_filling():
     assert broker.equity==cash+qty*D('80')
     assert broker.halted and broker.cash==cash and len(broker.fills)==fills
     assert not broker.process_quote(quote(0,'90','90.1',at=cutoff))
-    assert broker.positions['AAPL'].mark_price==D('80')  # Duplicate quote cannot revalue again.
+    assert broker.positions['AAPL'].mark_price==D('80')  # 중복 시세로 재평가를 다시 수행할 수 없다.
 
 
 def test_market_sell_down_gap_realizes_loss_instead_of_waiting_for_rebound():

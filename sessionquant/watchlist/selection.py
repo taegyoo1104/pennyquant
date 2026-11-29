@@ -18,7 +18,7 @@ VIEW = 'watchlist_dashboard_v1'
 
 
 def snapshot_reads(method):
-    """Share cap inputs only within a synchronous manager operation."""
+    """동기 관리자 작업 내에서만 시총 입력을 공유한다."""
     @wraps(method)
     def wrapped(self, *args, **kwargs):
         with self.read_scope():
@@ -70,8 +70,8 @@ class FocusSelector:
                     0 <= (now-utc(row['focus_since'])).total_seconds() < self.hold):
                 pinned.append({**by_symbol.pop(row['ticker']), 'focus_since': row['focus_since']})
             elif row['ticker'] not in by_symbol and self.refresh_grace:
-                # Keep collection membership briefly while refreshing inputs.
-                # No previous score or validity interval becomes entry evidence.
+                # 입력을 갱신하는 동안 수집 대상 포함 상태를 잠시 유지한다.
+                # 이전 점수나 유효 기간은 진입 근거가 되지 않는다.
                 metric = metrics_by_symbol.get(row['ticker'])
                 if not metric or metric.get('data_status') != 'UNKNOWN':
                     continue
@@ -140,7 +140,7 @@ class WatchlistManager:
             status = self.store.status(now, allow_synthetic=self.allow_synthetic)
             if (bounds and status['status']=='VALID' and snapshot.get('selection_policy')==POLICY
                     and snapshot.get('session_open_at')==bounds[0].isoformat()):
-                return status  # Even a manual force refresh cannot churn today's selected candidates.
+                return status  # 수동 강제 갱신으로도 오늘 선정된 후보를 계속 교체할 수 없다.
         size_changed = bool(snapshot and snapshot.get('size_limit',len(snapshot.get('items',[]))) != self.config.watchlist_size)
         policy_changed = bool(snapshot and snapshot.get('missing_cap_policy','block') != self.config.watchlist_missing_cap_policy
                               and attempt.get('requested_missing_cap_policy') != self.config.watchlist_missing_cap_policy)
@@ -247,9 +247,9 @@ class WatchlistManager:
                 volume = decimal(row['tradingVolume'], positive=True)
                 fresh[symbol] = {'as_of_at': stamp.isoformat(), 'known_at': received_at.isoformat(),
                     'dollar_volume_usd': str(amount), 'volume': str(volume), 'source': 'toss:MARKET_TRADING_AMOUNT:1d'}
-                # RankingPrice.basePrice is the previous-day base for MARKET_*
-                # rankings (TOP_GAINERS/LOSERS instead use the period start).
-                # Optional display evidence must never change focus eligibility.
+                # RankingPrice.basePrice는 MARKET_* 순위에서 전일 기준값이다.
+                # (TOP_GAINERS/LOSERS는 대신 기간 시작값을 사용한다.)
+                # 선택적 표시 근거가 집중 분석 적격성을 바꾸어서는 안 된다.
                 price = row.get('price')
                 if isinstance(price, dict):
                     try:

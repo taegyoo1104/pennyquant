@@ -46,7 +46,7 @@ def test_full_day_archive_survives_restart_weekend_and_resets_only_next_regular_
     assert len(saved['session_points']['SPY'])==391
     restored=BenchmarkTradeFeed(None,clock=lambda:now[0],restored=saved)
     assert restored.snapshot()['session_points']==saved['session_points']
-    now[0]=datetime(2026,11,23,13,tzinfo=timezone.utc)  # Monday preopen
+    now[0]=datetime(2026,11,23,13,tzinfo=timezone.utc)  # 월요일 장전
     restored.acknowledged=True
     restored.accept(frame(now[0],'104'),restored.segment)
     assert len(restored.snapshot()['session_points']['SPY'])==391
@@ -81,16 +81,16 @@ def test_missing_close_keeps_received_prices_and_neutral_chart_without_fabricati
     assert '종가 미확인' in cards[0]['price_kind']
     html=benchmark_cards_html(cards)
     assert '<polyline' in html and '전일 종가 미확인 · 저장된 가격 흐름' in html
-    # Future snapshots cannot leak prices into an older display.
+    # 미래 스냅샷의 가격이 과거 시점 화면에 섞여서는 안 된다.
     stream['updated_at']=(SATURDAY+timedelta(days=1)).isoformat()
     assert benchmark_cards({'active_symbols':['SPY']},SATURDAY,stream=stream)[0]['price']=='—'
 
 
 @pytest.mark.parametrize('now,expected', [
     ('2026-11-21T12:00:00+00:00','2026-11-20'),
-    ('2026-11-26T20:00:00+00:00','2026-11-25'), # Thanksgiving
-    ('2026-11-27T18:01:00+00:00','2026-11-27'), # early close
-    ('2026-03-09T20:01:00+00:00','2026-03-09'), # daylight saving
+    ('2026-11-26T20:00:00+00:00','2026-11-25'), # 추수감사절
+    ('2026-11-27T18:01:00+00:00','2026-11-27'), # 조기 폐장
+    ('2026-03-09T20:01:00+00:00','2026-03-09'), # 서머타임
 ])
 def test_completed_session_uses_exchange_calendar(now,expected):
     assert day_key(completed_session(datetime.fromisoformat(now)))==expected
@@ -129,8 +129,8 @@ async def test_close_collector_freezes_focus_and_uses_two_optional_calls(tmp_pat
 
 def test_overnight_close_view_switches_to_premarket_at_four_new_york():
     from sessionquant.market.close_display import closed_market
-    assert closed_market(datetime(2026,11,23,7,tzinfo=timezone.utc))  # 02:00 NY
-    assert not closed_market(datetime(2026,11,23,9,tzinfo=timezone.utc))  # 04:00 NY
+    assert closed_market(datetime(2026,11,23,7,tzinfo=timezone.utc))  # 뉴욕 시각 02:00
+    assert not closed_market(datetime(2026,11,23,9,tzinfo=timezone.utc))  # 뉴욕 시각 04:00
     assert day_key(completed_session(datetime(2026,11,23,7,tzinfo=timezone.utc)))=='2026-11-20'
 
 

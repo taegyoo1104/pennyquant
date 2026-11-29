@@ -1,4 +1,4 @@
-"""Slow synchronous work must not authorize a buy using an expired book."""
+"""느린 동기 작업 때문에 만료된 호가창으로 매수를 허용하면 안 된다."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace

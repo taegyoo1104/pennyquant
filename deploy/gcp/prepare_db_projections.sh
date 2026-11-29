@@ -1,5 +1,5 @@
 #!/bin/bash
-# Explicit opt-in. No app stop/start, source deletion, backup, or DB unsealing.
+# 명시적으로 선택했을 때만 실행한다. 앱 중지·시작, 원본 삭제, 백업, DB 봉인 해제는 하지 않는다.
 set -Eeuo pipefail
 umask 077
 [[ $EUID == 0 && $# -ge 1 && $1 == --apply ]] || {
@@ -46,7 +46,7 @@ stop_worker() {
     [[ -z "$found" ]]
 }
 block_uncertain_worker() {
-    # Future lifecycle/CD jobs must not begin until the worker is known stopped.
+    # 작업 프로세스의 중지가 확인될 때까지 이후 수명주기/CD 작업을 시작하면 안 된다.
     printf '%s\n' "$container" > /etc/sessionquant/projection-preparation-blocked
     printf '%s\n' '{"status":"FAILED","reason":"WORKER_STOP_UNCONFIRMED"}' > "$part"
     mv -f -- "$part" /var/lib/sessionquant/health/db-projections-last.json
@@ -69,7 +69,7 @@ timeout --signal=TERM --kill-after=10 "$((seconds + 30))" "${compose[@]}" run --
 code=$?
 set -e
 if ! stop_worker; then block_uncertain_worker; exit 1; fi
-# Publish only a bounded, structured result; malformed output is a new failure.
+# 범위가 제한된 구조화 결과만 공개하며, 잘못된 형식의 출력은 새로운 실패로 처리한다.
 python3 - "$part" "$code" <<'PY'
 from datetime import datetime, timezone
 import json

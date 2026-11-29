@@ -1,4 +1,4 @@
-"""Bounded startup decisions, including uncertainty that must never skip work."""
+"""작업을 건너뛰게 해서는 안 되는 불확실성을 포함해 제한된 범위의 시작 결정을 검증한다."""
 from dataclasses import replace
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone

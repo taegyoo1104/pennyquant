@@ -3,7 +3,7 @@ services:
   db:
     image: mysql:8.4
     env_file: /etc/sessionquant/db.env
-    # Single-server Paper: logical backups, no replication or point-in-time recovery.
+    # 단일 서버 모의거래: 논리 백업을 사용하며 복제나 특정 시점 복구는 지원하지 않는다.
     command: ["--skip-log-bin", "--max-allowed-packet=64M", "--innodb-buffer-pool-size=128M", "--max-connections=30", "--performance-schema=OFF"]
     ports: ["127.0.0.1:3306:3306"]
     volumes: ["/var/lib/sessionquant/mysql:/var/lib/mysql"]
@@ -22,14 +22,14 @@ services:
     network_mode: host
     env_file: /etc/sessionquant/app.env
     volumes: ["/var/lib/sessionquant/app:/app/data", "/var/lib/sessionquant/health:/app/health:ro"]
-    # Select in /etc/sessionquant/app.env; expansion happens inside the container.
+    # /etc/sessionquant/app.env에서 선택하며, 변수 확장은 컨테이너 안에서 수행한다.
     command: ["sh", "-c", 'exec python -m sessionquant run --config "$${SQ_SESSION_CONFIG:-config/sessionquant.realtime-paper.example.yaml}" --no-desktop-notifications']
     depends_on:
       db: {condition: service_healthy}
     stop_grace_period: 180s
-    # DB/ledger restoration can delay the dashboard listener at startup.
-    # A successful probe ends the grace period immediately; failures remain
-    # meaningful after it expires. This does not mark trading inputs ready.
+    # 시작 시 DB와 원장 복원으로 대시보드의 수신 대기가 늦어질 수 있다.
+    # 검사가 성공하면 유예 기간을 즉시 끝낸다. 유예 기간이 지난 뒤에는 실패를
+    # 정상적으로 반영한다. 이 검사는 거래 입력의 준비 완료를 뜻하지 않는다.
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health',timeout=3)"]
       start_period: 180s

@@ -1,4 +1,4 @@
-"""Disposable command doubles: no VM, production files or shutdown calls."""
+"""일회용 명령 대역을 사용하며 VM, 운영 파일, 종료 호출은 사용하지 않는다."""
 import json
 import os
 from pathlib import Path

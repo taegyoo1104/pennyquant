@@ -12,8 +12,8 @@ if systemctl is-active --quiet sessionquant-market-close.service || systemctl is
     echo '마감 저장·백업이 진행 중입니다.' >&2
     exit 1
 fi
-# Never interrupt a running trading runtime. An inspection UI is read-only and
-# can be stopped while the startup cleanup checks the stored data.
+# 실행 중인 거래 실행 환경을 중단하지 않는다. 점검 UI는 읽기 전용이므로
+# 시작 전 정리 작업이 저장된 데이터를 확인하는 동안 중지할 수 있다.
 sq_app=$("${compose[@]}" ps --status running --services app)
 if [[ -n "$sq_app" ]]; then
     sq_command=$(docker inspect sessionquant-app-1 --format '{{json .Config.Cmd}}')
@@ -32,8 +32,8 @@ fi
 bash deploy/gcp/maintenance_ui.sh stop
 python3 deploy/gcp/storage_check.py --minimum-mib 2048
 "${compose[@]}" up -d --wait --wait-timeout 180 db
-# A read-only probe does not invalidate a sealed night's backup. The helper
-# unseals only when deletion is actually needed and its backup is verified.
+# 읽기 전용 검사는 봉인된 야간 백업을 무효화하지 않는다. 보조 프로그램은
+# 삭제가 실제로 필요하고 해당 백업을 검증한 경우에만 봉인을 해제한다.
 if ! python3 deploy/gcp/startup_handoff.py consume; then
     python3 deploy/gcp/startup_retention.py
 fi
@@ -44,10 +44,10 @@ if [[ -f /etc/sessionquant/backup-status ]] && ! grep -q '^UPLOADED ' /etc/sessi
     exit 1
 fi
 systemctl start sessionquant-storage-guard.timer
-# Maintenance can cross the close/midnight. Compute the calendar and deadlines
-# only now so a close timer cannot fire and be lost while cleanup holds the lock.
-# Pin to this boot's monotonic clock. OnActiveSec is rebased by daemon-reload;
-# OnBootSec keeps the original instant even when host service files are reloaded.
+# 유지보수는 장 마감이나 자정을 넘길 수 있다. 정리 작업이 잠금을 보유한 동안 종료 타이머가
+# 실행되었다가 유실되지 않도록 거래일 일정과 시한은 지금 계산한다.
+# 이번 부팅의 단조 시계에 고정한다. OnActiveSec은 daemon-reload로 기준이 바뀌지만,
+# OnBootSec은 호스트 서비스 파일을 다시 로드해도 원래 시점을 유지한다.
 shutdown_usec() {
     python3 - "$1" <<'PY_CLOCK'
 import sys, time
@@ -73,11 +73,11 @@ sq_limit_usec=$(shutdown_usec 72000)
 systemd-run --unit=sessionquant-run-limit --on-boot="${sq_limit_usec}us" \
     --property=Type=oneshot --property=TimeoutStartSec=16200 \
     /opt/sessionquant/deploy/gcp/stop.sh
-# Opening a trading runtime invalidates last night's proof before allowing writes.
+# 거래 실행 환경을 시작할 때 쓰기를 허용하기 전에 전날 밤의 증빙을 무효화한다.
 if [[ -e /etc/sessionquant/nightly-seal.json ]]; then
     python3 deploy/gcp/nightly_checkpoint.py writable
 fi
-# Allow DB startup plus application grace/probes within the service deadline.
-# Compose returns immediately once both services become healthy.
+# 서비스 시한 안에 DB 시작과 앱 유예 및 검사 시간을 확보한다.
+# 두 서비스가 모두 정상 상태가 되면 Compose가 즉시 반환한다.
 "${compose[@]}" up -d --wait --wait-timeout 480
 echo '예열 후 대시보드에 접속해 매매 시작을 누르세요. 이번 실행의 장 마감·최대 20시간 종료를 예약했습니다. VM은 자동 종료하지 않습니다.'

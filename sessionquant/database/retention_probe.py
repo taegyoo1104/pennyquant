@@ -1,9 +1,9 @@
-"""Read-only, bounded proof that the current retention policy has no work.
+"""현재 보관 기간 정책에 처리할 작업이 없음을 제한된 읽기 전용 검사로 입증한다.
 
-Run while the application is stopped. A previous COMPLETE report is not proof:
-protected rows remain, new records arrive and retention cutoffs advance. This
-probe checks today's eligibility without a backup, cursor writes or deletion.
-An incomplete/erroring read is UNKNOWN, never permission to skip maintenance.
+애플리케이션을 중지한 상태에서 실행한다. 이전 COMPLETE 보고서는 증거가 될 수 없다.
+보호된 행이 남아 있고 새 기록이 들어오며 보관 기간 기준 시각도 진행되기 때문이다.
+이 검사는 백업, 커서 쓰기나 삭제 없이 오늘의 정리 대상 여부를 확인한다.
+불완전하거나 오류가 난 읽기는 UNKNOWN이며 유지보수를 생략할 허가가 아니다.
 """
 from __future__ import annotations
 
@@ -23,12 +23,12 @@ class _ProbeLimit(Exception):
 
 def probe_retention(repo, policy: RetentionPolicy, *, now=None, max_seconds=10,
                     max_rows=2048, clock=monotonic):
-    """Only CLEAR proves no eligible rows; all uncertainty requires a follow-up.
+    """CLEAR만이 대상 행이 없음을 입증하며 불확실한 경우에는 모두 후속 확인이 필요하다.
 
-    The row budget caps expired keys and financial-reference projections
-    separately. Payload projections revisit at most max_rows keys, ten at a
-    time. MySQL execution hints and the caller's process timeout bound reads;
-    a stopped writer is required to use the answer as a startup decision.
+    행 예산은 만료된 키와 금융 참조 투영에 각각 상한을 적용한다. 페이로드 투영은
+    최대 max_rows개 키를 한 번에 10개씩 다시 확인한다. MySQL 실행 힌트와 호출자
+    프로세스의 시간 제한이 읽기를 제한한다. 결과를 시작 여부 판단에 사용하려면
+    쓰기 주체가 중지되어 있어야 한다.
     """
     if repo.backend != "mysql" or repo.config.environment != "PAPER_LOCAL" or repo._in_transaction:
         raise ValueError("자료 정리 확인은 트랜잭션 밖의 MySQL PAPER_LOCAL에서 실행하세요.")
@@ -59,8 +59,8 @@ def probe_retention(repo, policy: RetentionPolicy, *, now=None, max_seconds=10,
         return list(rows)
 
     def protections():
-        # Unlike retention._protected_ids, this has a row cap and a smaller
-        # per-query deadline. The reference fields and semantics are identical.
+        # retention._protected_ids와 달리 행 개수 상한과 더 짧은 쿼리별
+        # 마감 시간을 적용한다. 참조 필드와 의미는 동일하다.
         protected = {"news": set(), "selection": set()}
         for kind, field, target in (("signals", "news_id", "news"),
                                      ("order_intents", "selection_id", "selection")):
@@ -80,8 +80,8 @@ def probe_retention(repo, policy: RetentionPolicy, *, now=None, max_seconds=10,
                 if len(rows) < limit:
                     break
         if policy.intraday_auxiliary:
-            # Fetch only the two required fields, not a whole replay/control
-            # document, and preserve the deletion path's state validation.
+            # 전체 재생/제어 문서 대신 필요한 두 필드만 가져오며
+            # 삭제 경로의 상태 검증을 유지한다.
             rows = read("REPLAY_STATE", "JSON_TYPE(payload),JSON_EXTRACT(payload,'$.active'),"
                         "JSON_EXTRACT(payload,'$.run_id') FROM pq_controls "
                         "WHERE namespace=%s AND name=%s LIMIT 1",
@@ -156,7 +156,7 @@ def probe_retention(repo, policy: RetentionPolicy, *, now=None, max_seconds=10,
         except _ProbeLimit as exc:
             result.update(status="UNKNOWN", reason=str(exc), stage=stage, table=table_name)
         except Exception as exc:
-            # No SQL, credential, article body or record identifier in output.
+            # 출력에는 SQL, 인증 정보, 기사 본문이나 기록 식별자를 포함하지 않는다.
             from .mysql_repository import MySQLRepositoryError
             if not isinstance(exc, (MySQLRepositoryError, ValueError, TypeError, KeyError, AttributeError)):
                 raise
@@ -170,12 +170,12 @@ def probe_retention(repo, policy: RetentionPolicy, *, now=None, max_seconds=10,
 
 
 def probe_with_engine_lease(repo, policy, **kwargs):
-    """Exclude another engine while reading; release before backup or apply.
+    """읽는 동안 다른 엔진을 배제하며 백업이나 실제 적용 전에 잠금을 해제한다.
 
-    GET_LOCK / RELEASE_LOCK are connection-scoped SELECTs, so this also works
-    on the sealed read-only database without changing its write fingerprint.
-    Only acquisition errors are classified here; unexpected probe failures
-    still propagate and the context manager always releases the lease.
+    GET_LOCK / RELEASE_LOCK은 연결 범위의 SELECT이므로 봉인된 읽기 전용
+    데이터베이스에서도 쓰기 지문을 바꾸지 않고 동작한다. 여기서는 잠금 획득 오류만
+    분류한다. 예기치 않은 검사 실패는 계속 전파하며 컨텍스트 관리자는 언제나
+    잠금 임대를 해제한다.
     """
     if not policy.enabled:
         return probe_retention(repo, policy, **kwargs)
@@ -202,7 +202,7 @@ def probe_command(config_path):
     if config.database_backend != "mysql" or config.environment != "PAPER_LOCAL" or db.environment not in {None, "PAPER_LOCAL"}:
         raise ValueError("자료 정리 확인은 MySQL PAPER_LOCAL 설정에서 실행하세요.")
     policy = RetentionPolicy(**config.retention)
-    # Even a sealed read-only database must remain untouched: no DDL/migration.
+    # 봉인된 읽기 전용 데이터베이스도 변경하지 않아야 한다. DDL이나 이관을 수행하지 않는다.
     with closing(MySQLRepository(config.db_path, replace(db, environment=config.environment,
                  connect_timeout=min(db.connect_timeout, 5), read_timeout=min(db.read_timeout, 5)),
                  initialize=False)) as repo:

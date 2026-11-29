@@ -1,4 +1,4 @@
-"""Saved blocker codes should remain understandable in the rendered/exported table."""
+"""저장된 차단 사유 코드는 화면과 내보낸 표에서도 이해할 수 있어야 한다."""
 import ast
 from copy import deepcopy
 import inspect
@@ -24,8 +24,8 @@ def test_every_static_scanner_reason_has_a_readable_label():
 
 
 def test_preopen_shaped_blockers_export_with_specific_deduplicated_reasons():
-    # The uploaded CSV had already lost its raw codes. This uses actual engine
-    # code names, rather than claiming to reconstruct those particular rows.
+    # 업로드된 CSV에는 이미 원래 코드가 없었다. 이 테스트는 해당 행을 복원한다고
+    # 주장하지 않고 실제 엔진의 코드 이름을 사용한다.
     codes = ['closed_bars_missing_or_stale', 'technical_history_incomplete',
         'insufficient_liquidity', 'minute_history_incomplete_or_stale',
         'candidate_bar_time_mismatch', 'technical_signal_absent',
@@ -39,7 +39,7 @@ def test_preopen_shaped_blockers_export_with_specific_deduplicated_reasons():
     assert '실시간 호가 확인 전 매수 대기' in visible[0]['차단 사유']
     assert visible[0]['차단 사유'].count('매매 지표를 계산할 당일 분봉 부족') == 1
     assert visible[0]['차단 사유'].startswith('매매 시작 대기·중지')
-    assert '개장 전' not in visible[0]['차단 사유']  # Missing input alone cannot prove the session phase.
+    assert '개장 전' not in visible[0]['차단 사유']  # 입력 누락만으로 세션 단계를 입증할 수는 없다.
     assert {row['category'] for row in blocker_details(codes)} >= {'운영', '시세', '분봉', '전략'}
 
 

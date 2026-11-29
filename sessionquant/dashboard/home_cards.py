@@ -1,4 +1,4 @@
-"""Display-only focus cards: current observations and closed-bar strategy stages."""
+"""현재 관측값과 완료된 봉의 전략 단계를 보여 주는 표시 전용 집중 카드이다."""
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from html import escape
@@ -30,7 +30,7 @@ def _positive(value):
 
 
 def _day_change(row, price, at, now):
-    """Use the displayed price, never a percent from a different observation."""
+    """표시된 가격을 사용하며 다른 관측값의 백분율을 사용하지 않는다."""
     unknown = {'change':'—', 'change_tone':'flat', 'change_help':'전일 기준가 미확인'}
     base = row.get('day_price_base')
     if not isinstance(base, dict) or base.get('source') != 'toss:MARKET_TRADING_AMOUNT:1d':
@@ -39,7 +39,7 @@ def _day_change(row, price, at, now):
         previous = _positive(base.get('previous_close'))
         stamp, known = utc(base.get('as_of_at')), utc(base.get('known_at'))
         ny = ZoneInfo('America/New_York')
-        # A prior US day's base cannot be reused with today's websocket quote.
+        # 이전 미국 거래일의 기준값을 오늘의 웹소켓 호가와 함께 재사용할 수 없다.
         if (previous is None or not stamp <= known <= now
                 or not stamp.astimezone(ny).date() == at.astimezone(ny).date() == now.astimezone(ny).date()):
             return unknown
@@ -77,7 +77,7 @@ def _observed_price(row, quote, published_at, now, max_age):
 
 
 def focus_cards(state, assessments=None, *, quotes=None, now=None):
-    """Read saved snapshots only. Stage progress never means order permission."""
+    """저장된 스냅숏만 읽는다. 단계 진행은 주문 허가를 의미하지 않는다."""
     now=utc(now or datetime.now(timezone.utc));state=state or {}
     status,current=current_status(state,now)
     limit=state.get('data_max_age_seconds',120)
@@ -175,7 +175,7 @@ CARD_STYLE='''<style>
 
 
 def focus_cards_html(cards):
-    """Escape every supplied string; CSS classes are selected from fixed tokens."""
+    """제공된 모든 문자열을 이스케이프 처리하며 CSS 클래스는 고정된 토큰에서 선택한다."""
     if not cards:return CARD_STYLE+'<div class="sq-focus-empty">집중 종목을 선정하고 있어요. 자료가 준비되면 여기에 표시해요.</div>'
     elements=[]
     for card in cards[:10]:

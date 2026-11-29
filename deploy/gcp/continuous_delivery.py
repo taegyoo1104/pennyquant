@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in VM pull CD. Successful main CI only; no inbound SSH keys or trading startup."""
+"""명시적으로 선택하는 VM의 풀 방식 CD다. main의 CI가 성공한 경우만 허용하며 인바운드 SSH 키를 사용하거나 거래를 시작하지 않는다."""
 import fcntl
 import json
 import os
@@ -55,7 +55,7 @@ def readiness():
     for unit in UNITS:
         if subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0:
             return 'MAINTENANCE_RUNNING'
-    # Probe locks without holding them while the existing update script acquires its own locks.
+    # 기존 업데이트 스크립트가 자체 잠금을 획득하는 동안에는 잠금을 유지하지 않고 확인만 한다.
     for name in ('lifecycle', 'update', 'backup', 'stop'):
         with open('/run/sessionquant-'+name+'.lock', 'a') as handle:
             try:
@@ -67,8 +67,8 @@ def readiness():
         command = run(['docker', 'inspect', 'sessionquant-app-1', '--format', '{{json .Config.Cmd}}'])
         if command != '["python","-m","sessionquant.inspection_dashboard"]':
             return 'TRADING_RUNTIME_ACTIVE'
-    # Includes calendar, OFFLINE control, pending orders, positions, exit intents and engine DB lock.
-    # Read-only guard fails closed; no application stop or backup has happened yet.
+    # 거래일 일정, OFFLINE 제어, 미체결 주문, 포지션, 청산 의도, 엔진 DB 잠금을 확인한다.
+    # 읽기 전용 보호 검사에서 확인에 실패하면 차단한다. 아직 앱 중지나 백업은 수행하지 않았다.
     try:
         run(COMPOSE+['run', '--rm', '--no-deps', '-T', 'app', 'python', '-', '--off-hours'],
             input=(ROOT/'deploy/gcp/update_guard.py').read_text(), timeout=60)
@@ -81,7 +81,7 @@ def deliver():
     if not Path('/etc/sessionquant/cd-enabled').is_file():
         record('DISABLED')
         return
-    # A failed/abandoned attempt requires explicit operator review even if main advances.
+    # main이 갱신되더라도 실패하거나 중단된 시도는 운영자가 명시적으로 검토해야 한다.
     if (STATE/'attempt.json').exists():
         record('BLOCKED', reason='PREVIOUS_ATTEMPT_REQUIRES_REVIEW')
         return
@@ -105,7 +105,7 @@ def deliver():
         return
     run(['git', 'merge-base', '--is-ancestor', 'HEAD', sha])
     script = run(['git', 'show', sha+':deploy/gcp/update_preopen.sh'])
-    # Mark before any operation that can stop app/create backup. Crash/reboot leaves the marker.
+    # 앱을 중지하거나 백업을 생성할 수 있는 작업 전에 표시한다. 비정상 종료나 재부팅 후에도 표시는 남는다.
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (STATE/'attempt.json').open('x') as handle:
         json.dump({'revision': sha, 'started_at': datetime.now(timezone.utc).isoformat()}, handle)
@@ -116,7 +116,7 @@ def deliver():
         with tempfile.NamedTemporaryFile(mode='w', prefix='sq-cd-', suffix='.sh') as target:
             target.write(script+'\n')
             target.flush()
-            # The updater owns lifecycle locks and rechecks the calendar/ledger around builds/stops.
+            # 업데이트 프로그램이 수명주기 잠금을 보유하며 빌드와 중지 전후에 거래일 일정과 원장을 다시 확인한다.
             with (STATE/'deploy.log').open('w') as output:
                 subprocess.run(['bash', target.name, sha, '--off-hours'], cwd=ROOT, check=True,
                                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
@@ -149,7 +149,7 @@ def main():
         try:
             deliver()
         except Exception as exc:
-            # Never dump provider responses, environment values, or command stderr to public UI.
+            # 공개 UI에 제공자 응답, 환경 변수 값, 명령의 표준 오류 출력을 노출하지 않는다.
             if not (STATE/'attempt.json').exists():
                 record('DEFERRED', reason='CHECK_FAILED', error_type=type(exc).__name__)
             raise SystemExit(1) from None

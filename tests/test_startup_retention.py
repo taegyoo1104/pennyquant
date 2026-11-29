@@ -1,4 +1,4 @@
-"""Startup makes decisions from a live probe and this operation's real backup."""
+"""시작 시 실시간 점검 결과와 이번 작업의 실제 백업을 바탕으로 결정한다."""
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
@@ -24,7 +24,7 @@ def receipt(stamp=NOW, name='current'):
 
 @pytest.fixture
 def host(tmp_path, monkeypatch):
-    """Model only host command boundaries; the helper reads/writes real files."""
+    """호스트 명령 경계만 모사하며 도우미는 실제 파일을 읽고 쓴다."""
     health, etc, app = (tmp_path / name for name in ('health', 'etc', 'app'))
     for directory in (health, etc, app):
         directory.mkdir()

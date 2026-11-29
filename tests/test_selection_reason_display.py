@@ -1,4 +1,4 @@
-"""Ordinary waiting-reason tables and their CSV exports use readable labels."""
+"""일반 대기 사유 표와 CSV 내보내기는 이해하기 쉬운 레이블을 사용한다."""
 import pytest
 from streamlit.testing.v1 import AppTest
 

@@ -56,7 +56,7 @@ jobs:
         run: python -m pytest -q
 
   mysql:
-    # PR/push changes must pass both storage backends. Manual runs may opt out.
+    # PR·푸시 변경은 두 저장소 백엔드 검사를 모두 통과해야 한다. 수동 실행에서는 생략할 수 있다.
     if: github.event_name != 'workflow_dispatch' || inputs.run_mysql
     needs: test
     runs-on: ubuntu-24.04

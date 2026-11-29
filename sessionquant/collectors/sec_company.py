@@ -1,4 +1,4 @@
-"""SEC's exact ticker-to-CIK map; no company-name or punctuation guessing."""
+"""SEC의 정확한 티커-CIK 매핑이며 회사명이나 문장부호를 추측하지 않는다."""
 from __future__ import annotations
 
 from dataclasses import dataclass

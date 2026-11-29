@@ -28,7 +28,7 @@ def run_once(events: list[Event], settings: Settings, strategy: str) -> tuple[di
 def compare(events: list[Event], settings: Settings, *, synthetic: bool = False, label: str = "user supplied") -> dict:
     if not events:
         raise ValueError("no events")
-    # Chronological split at NY session boundaries. No parameter optimization is performed.
+    # 뉴욕 거래일 경계에서 시간순으로 분할한다. 매개변수 최적화는 수행하지 않는다.
     dates = sorted({event.available_at.astimezone(NY).date() for event in events})
     split = max(1, int(len(dates) * 0.6))
     train_dates = set(dates[:split])

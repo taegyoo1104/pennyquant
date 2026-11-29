@@ -249,7 +249,7 @@ def test_daily_halt_is_latched_notified_once_and_preserved_after_restart():
     n.mark_to_market({"DEMO": quote(tick, bid=1.7, ask=1.704)})
     assert len(n.alerts) == 1
     assert n.check_exits(quote(tick, bid=1.7, ask=1.704), tick)
-    n.roll_day(T + timedelta(days=1))  # Saturday is not a new trading day.
+    n.roll_day(T + timedelta(days=1))  # 토요일은 새 거래일이 아니다.
     assert "daily_loss" in n.halt_reasons
     n.roll_day(T + timedelta(days=3))
     assert "daily_loss" not in n.halt_reasons
@@ -313,7 +313,7 @@ def test_liquidity_budget_bounded_after_100_quotes_and_latest_replay_after_resta
         m.on_quote(quote(tick), tick)
     assert entry.status == OrderStatus.FILLED
     assert len(m.export_state()["quote_liquidity"]) == 1
-    # Independent symbol budgets remain available alongside the latest DEMO tick.
+    # 최신 DEMO 틱과 별개로 종목별 독립 예산을 계속 사용할 수 있다.
     tick = T + timedelta(seconds=100)
     m.on_quote(quote(tick, symbol="OTHER"), tick)
     assert len(m.export_state()["quote_liquidity"]) == 2
@@ -328,8 +328,8 @@ def test_liquidity_budget_bounded_after_100_quotes_and_latest_replay_after_resta
     remaining = n.account.positions["DEMO"].qty
     assert len(n.export_state()["quote_liquidity"]) == 2
     assert n.on_quote(latest, latest_at) == []
-    # This older quote is fresh by wall time and post-order, but already passed
-    # market chronology, so pruning its former budget cannot permit new fills.
+    # 이 오래된 호가는 실제 시각 기준으로 최신이며 주문 후에 생성되었지만,
+    # 시장 시계에서는 이미 지나갔으므로 이전 예산을 제거해도 새 체결을 허용할 수 없다.
     older_at = T + timedelta(seconds=101, milliseconds=500)
     assert n.on_quote(quote(older_at, bid=2.23, ask=2.234), latest_at) == []
     assert n.account.positions["DEMO"].qty == remaining

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cloud Shell dashboard access. Standard library only; never starts/stops the VM."""
+"""Cloud Shell에서 대시보드에 접속한다. 표준 라이브러리만 사용하며 VM을 시작하거나 중지하지 않는다."""
 from collections import deque
 from contextlib import contextmanager
 import argparse
@@ -35,7 +35,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Process:
-    """Own one process group and bounded output tails, including long-lived SSH."""
+    """장시간 실행되는 SSH를 포함해 프로세스 그룹 하나를 소유하고 출력의 끝부분만 제한된 크기로 보관한다."""
     def __init__(self, command):
         self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, start_new_session=True)
@@ -58,8 +58,8 @@ class Process:
         return b''.join(self.output[index]).decode('utf-8', errors='replace')
 
     def poll(self):
-        # Keep the group leader unreaped until close(). Its reserved PID makes
-        # killpg safe even if gcloud exits before SSH/IAP children finish.
+        # close()까지 그룹 리더를 회수하지 않는다. 해당 PID가 예약되어 있으므로
+        # SSH/IAP 자식 프로세스보다 gcloud가 먼저 종료되어도 killpg를 안전하게 사용할 수 있다.
         result = os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
         if result is None:
             return None
@@ -70,9 +70,9 @@ class Process:
             reader.join(timeout=1)
 
     def close(self):
-        # This PGID was created here with start_new_session, never read from a
-        # PID file or inferred from a port owner. Also clean remaining children
-        # if the gcloud parent has already exited.
+        # 이 PGID는 여기서 start_new_session으로 생성한 값이며 PID 파일에서 읽거나
+        # 포트 소유자로부터 추정한 값이 아니다. gcloud 부모 프로세스가 이미 종료되었더라도
+        # 남아 있는 자식 프로세스를 정리한다.
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(self.process.pid, sig)
@@ -116,7 +116,7 @@ def ssh_command(*args):
 
 
 def error_message(stderr, code):
-    """Do not print raw auth URLs, account data, tracebacks or remote bodies."""
+    """원본 인증 URL, 계정 정보, 예외 추적 정보, 원격 응답 본문을 출력하지 않는다."""
     lower = stderr.lower()
     if any(word in lower for word in ('active account', 'credentials', 'invalid_grant', 'reauth', 'login required')):
         return 'Cloud Shell 인증을 다시 확인하세요. 콘솔에서 인증을 완료한 뒤 이 명령을 다시 실행하세요.'
@@ -157,8 +157,8 @@ def check_account_and_vm():
 
 
 def remote_probe(seconds):
-    # The remote loop avoids repeated authentication/IAP round trips while the
-    # application restores its DB. Only a fixed localhost health URL is read.
+    # 앱이 DB를 복원하는 동안 원격 반복문을 사용해 인증 및 IAP 왕복 요청을 반복하지 않는다.
+    # 고정된 localhost 상태 확인 URL만 읽는다.
     program = f'''import time, urllib.request
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args): return None
@@ -190,8 +190,8 @@ def wait_remote(seconds):
             return
         if code == 42:
             break
-        # A just-started VM may be RUNNING before port22 is listening. Retry
-        # only this recognizable startup failure; auth/host-key failures stop.
+        # 막 시작한 VM은 22번 포트가 수신 대기하기 전에 RUNNING이 될 수 있다.
+        # 이처럼 식별 가능한 시작 실패만 재시도하며, 인증 또는 호스트 키 실패 시에는 중단한다.
         if any(word in error.lower() for word in ('failed to connect to backend', 'connection refused', 'connection timed out')):
             print('VM의 SSH가 아직 준비되지 않았습니다. 잠시 뒤 다시 확인합니다.', flush=True)
             time.sleep(min(5, max(0, deadline-time.monotonic())))
@@ -215,7 +215,7 @@ def free_port(requested=None):
 
 def healthy(port):
     try:
-        # Ignore shell proxy settings for this loopback-only probe.
+        # 루프백 전용 검사에서는 셸의 프록시 설정을 무시한다.
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         with opener.open(f'http://127.0.0.1:{port}/_stcore/health', timeout=2) as response:
             return response.status == 200 and response.read(16).strip().lower() == b'ok'
@@ -231,8 +231,8 @@ def control_command(path, operation, port=None):
 
 
 def connect(port):
-    # Private invocation-only socket; never adopt an old tunnel or trust an
-    # arbitrary listener's HTTP 200 as proof of a connection to this VM.
+    # 이번 호출 전용 비공개 소켓을 사용한다. 이전 터널을 재사용하거나 임의의 리스너가 보낸
+    # HTTP 200을 이 VM에 연결되었다는 증거로 신뢰하지 않는다.
     with tempfile.TemporaryDirectory(prefix='sq-dashboard-', dir='/tmp') as directory:
         control = Path(directory)/'control'
         command = ssh_command() + ['--', '-N', '-M', '-S', str(control), '-o', 'ControlPersist=no',
@@ -249,9 +249,9 @@ def connect(port):
                 time.sleep(.2)
             else:
                 raise AccessError('SSH 연결 준비 시간이 끝났습니다. Cloud Shell 인증·IAP 연결을 확인하세요.')
-            # An explicit mux forward success proves *this* SSH owns the bind.
-            # A competing listener can appear after free_port(), so a process
-            # alive check plus HTTP alone would be insufficient.
+            # 명시적인 mux 포워딩 성공은 *이* SSH가 바인딩을 소유한다는 증거다.
+            # free_port() 이후 경쟁 리스너가 생길 수 있으므로 프로세스의
+            # 생존 확인과 HTTP 검사만으로는 충분하지 않다.
             code, _, error = run(control_command(control, 'forward', port), timeout=5)
             if code:
                 raise AccessError(error_message(error, code))
@@ -280,7 +280,7 @@ def connect(port):
 @contextmanager
 def interruption_handlers():
     def interrupt(*_):
-        # A repeated Ctrl+C must not interrupt cleanup of the owned children.
+        # Ctrl+C를 반복해서 눌러도 소유한 자식 프로세스의 정리가 중단되어서는 안 된다.
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)
         raise KeyboardInterrupt

@@ -1,4 +1,4 @@
-"""Coalesce the feed into bounded engine batches; never rewrite source clocks."""
+"""피드를 제한된 엔진 처리 묶음으로 합치며 원본 시각은 다시 쓰지 않는다."""
 from ..models import jsonable, utc
 
 VIEW = 'websocket_quotes_v1'
@@ -21,8 +21,8 @@ class LiveQuoteDelivery:
         self._delivered = {s: t for s, t in self._delivered.items() if s in desired}
         self._entry_generations = {s: g for s, g in self._entry_generations.items() if s in desired}
         self._entry_evidence = {s: v for s, v in self._entry_evidence.items() if s in desired}
-        # All 50 receive data; only focused and risk symbols enter the costly
-        # strategy/DB path. A focus change can immediately use a recent snapshot.
+        # 50개 모두 자료를 수신하지만 비용이 큰 전략/DB 경로에는 집중 대상과
+        # 위험 관리 종목만 넣는다. 집중 대상이 바뀌면 최근 스냅숏을 바로 사용할 수 있다.
         return sorted(set(watchlist.focus(now)) | risk | orders)
 
     def entry_allowed(self, symbol, now, *, known_quotes=None):
@@ -31,8 +31,8 @@ class LiveQuoteDelivery:
         known=(known_quotes or {}).get(symbol)
         conflict=self.feed._conflicts.get(symbol)
         def blocked(reason):
-            # In-memory only, one snapshot per current subscription. The engine
-            # copies it to an order only when a new waiting interval begins.
+            # 현재 구독마다 스냅숏 하나만 메모리에 유지한다. 엔진은 새 대기 구간이
+            # 시작될 때만 이를 주문에 복사한다.
             raw = self.feed._quotes.get(symbol)
             self._entry_evidence[symbol] = {
                 'reason':reason, 'checked_at':now.isoformat(),
@@ -64,14 +64,14 @@ class LiveQuoteDelivery:
             result=blocked(reason)
             self._entry_generations.pop(symbol,None);return result
         if quote.timestamp>known.timestamp:
-            # A reconnect must first deliver a book to the engine. Afterwards,
-            # normal coalescing may leave its still-fresh book behind the feed.
+            # 재연결 후에는 먼저 호가장을 엔진에 전달해야 한다. 이후 일반적인 병합 처리로
+            # 엔진의 호가장이 여전히 신선한 상태에서 피드보다 뒤처질 수 있다.
             if self._entry_generations.get(symbol)!=self.feed._generation:
                 return blocked('generation_not_delivered')
             self._entry_evidence.pop(symbol,None)
             return True
-        # A restart/new subscription may not remember the previous book. The
-        # engine does; a suppressed conflicting frame cannot unlock that book.
+        # 재시작이나 새 구독에서는 이전 호가장을 기억하지 못할 수 있지만 엔진은 기억한다.
+        # 전달이 억제된 충돌 프레임이 해당 호가장의 잠금을 해제해서는 안 된다.
         if (quote.bid,quote.ask,quote.bid_size,quote.ask_size)!=(
                 known.bid,known.ask,known.bid_size,known.ask_size):
             result=blocked('engine_quote_conflict')
@@ -81,7 +81,7 @@ class LiveQuoteDelivery:
         return True
 
     def entry_evidence(self, symbol):
-        """Evidence from the last guard result, without a new feed/API check."""
+        """피드나 API를 새로 검사하지 않고 마지막 보호 조건 결과의 근거를 사용한다."""
         return dict(self._entry_evidence.get(symbol, {}))
 
     def events(self, symbols, now, *, known_quotes=None):

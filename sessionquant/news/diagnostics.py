@@ -19,8 +19,8 @@ def summarize_news(ingestions, calls, *, schedule=None, health=None, engine=None
     request_rows=visible if network_calls is None else [r for r in network_calls
         if recent_stamp(r.get('request_started_at') or r.get('recorded_at'),now)]
     attempts=[r for r in request_rows if r.get('network_attempted') is True and r.get('llm_call_id')]
-    # The precheck window and actual-request window are independent. Count a
-    # request only once even when it also appears in the recent audit rows.
+    # 사전 검사 구간과 실제 요청 구간은 독립적이다. 최근 감사 행에도
+    # 나타나는 요청을 중복 집계하지 않는다.
     audit_rows=[r for r in visible if not (r.get('network_attempted') is True and r.get('llm_call_id'))]+attempts
     success=[r for r in attempts if r.get('status')=='SUCCEEDED']
     pending=[r for r in attempts if r.get('status') in {'REQUESTED','RESPONSE_RECEIVED','OUTCOME_UNKNOWN'}]

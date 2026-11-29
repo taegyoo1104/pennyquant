@@ -1,4 +1,4 @@
-"""A ranking change must not abandon a pullback between opening-bell slots."""
+"""순위가 바뀌어도 개장 시점 슬롯 사이의 눌림목을 놓쳐서는 안 된다."""
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -97,14 +97,14 @@ def test_empty_preopen_focus_recovers_only_after_fresh_inputs_return():
     m=manager();opened=session_bounds(NOW)[0]
     before=opened-timedelta(hours=2)
     assert select(m,before,100,10)==['A']
-    # Restore a previously selected slot after an update/long data interruption.
+    # 업데이트나 장시간 데이터 중단 후 이전에 선택한 슬롯을 복원한다.
     restarted=manager();restarted.state=deepcopy(m.state)
     later=before+timedelta(minutes=40)
     old=[metric('A',100,before),metric('B',10,before)]
     choose_scheduled(restarted,old,later)
     assert restarted.state['focus']==[]
     choose_scheduled(restarted,old,later+timedelta(seconds=1))
-    assert restarted.state['focus']==[]  # Old prices do not become current evidence.
+    assert restarted.state['focus']==[]  # 과거 가격은 현재의 근거가 되지 않는다.
     assert select(restarted,later+timedelta(seconds=2))==['B']
     assert restarted.state['focus_schedule']['status']=='PREOPEN'
     assert restarted.state['focus_schedule']['next_at']==opened.isoformat()

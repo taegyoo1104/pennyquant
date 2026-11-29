@@ -1,4 +1,4 @@
-"""Paper account returns from persisted bases; display never resets the ledger."""
+"""저장된 기준값으로 모의 계좌 수익률을 표시하며 표시 과정에서 장부를 초기화하지 않는다."""
 from datetime import date
 from decimal import Decimal
 from zoneinfo import ZoneInfo

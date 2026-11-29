@@ -1,5 +1,5 @@
 #!/bin/bash
-# Called only after this shutdown's backup succeeds; never from backup.sh.
+# 이번 종료의 백업이 성공한 뒤에만 호출하며 backup.sh에서는 호출하지 않는다.
 set -Eeuo pipefail
 cd /opt/sessionquant
 compose=(docker compose -f deploy/gcp/compose.yaml)
@@ -27,7 +27,7 @@ proof=''
 cleanup() {
     local code=$?
     trap - EXIT
-    # Stopping the docker client alone does not stop its one-off container.
+    # docker 클라이언트만 중지해도 일회성 컨테이너는 중지되지 않는다.
     timeout --kill-after=2 8 docker rm -f "$container" >/dev/null 2>&1 || true
     rm -f -- "$part"
     [[ -z "$proof" ]] || rm -f -- "$proof"
@@ -39,8 +39,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
-# The normal app runs as uid 1000; /etc/sessionquant/backup-status is root-only.
-# Share only this non-secret receipt, never the configuration directory.
+# 일반 앱은 UID 1000으로 실행되며 /etc/sessionquant/backup-status는 root 전용이다.
+# 비밀이 아닌 이 확인 기록만 공유하고 설정 디렉터리는 공유하지 않는다.
 proof=$(mktemp /var/lib/sessionquant/app/.retention-proof.XXXXXXXX)
 printf '%s\n' "$current" > "$proof"
 chown 1000:1000 "$proof"
@@ -56,7 +56,7 @@ else
 fi
 worker=$!
 wait "$worker"
-# Validate a bounded, content-free report before replacing the previous result.
+# 이전 결과를 교체하기 전에 범위가 제한되고 원문을 포함하지 않는 보고서를 검증한다.
 summary=$(python3 - "$part" <<'PY'
 import json,sys
 with open(sys.argv[1],encoding='utf-8') as stream:
@@ -80,6 +80,6 @@ mv -- "$part" "$report"
 printf '%s %s\n' "$summary" "$(date -u +%FT%TZ)" > /etc/sessionquant/retention-status
 echo "오래된 자료 정리: $summary · 상세 /var/lib/sessionquant/app/retention-last.json"
 
-# A partial scan caused by a database error is a failed attempt, not normal
-# bounded progress. Keep its report so the next resume can name the table.
+# 데이터베이스 오류로 스캔이 일부만 완료된 경우는 정상적인 제한 범위 내 진행이 아니라
+# 실패한 시도다. 다음 재개 시 해당 테이블을 식별할 수 있도록 보고서를 유지한다.
 [[ "$summary" != FAILED\ * ]] || exit 1
