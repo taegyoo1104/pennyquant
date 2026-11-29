@@ -40,7 +40,7 @@ def test_baked_revision_ignores_environment_and_current_checkout(tmp_path, monke
     assert build_info.read_build_info() == baked
     display = version_summary(baked)
     assert display['revision'] == SHA and display['revision_label'] == '실행 코드'
-    assert display['built_at'] == '2026-11-20 14:30:00 KST'
+    assert display['built_at'] == '2026-11-20 14:30 KST'
     assert display['revision_url'].endswith('/commit/'+SHA)
 
 

@@ -123,7 +123,7 @@ def test_explicit_null_stage_fields_render_waiting_without_exception(missing):
     if missing in {'progress','evaluated_at'}:saved[missing]=None
     else:saved['progress'][missing]=None
     card=focus_cards(state,assessment,now=NOW)[0]
-    assert not card['stage_fresh'] and card['title']=='판단 대기'
+    assert not card['stage_fresh'] and card['title']==('판단 시각 미확인' if missing=='evaluated_at' else '분봉 기준 미확인')
     assert all(step['state']=='pending' for step in card['steps'])
 
 
@@ -135,7 +135,7 @@ def test_preopen_message_requires_confirmed_session_and_current_focus(monkeypatc
     assert card['explanation']=='정규장 분봉이 쌓이면 전략을 확인해요.'
     assert all(step['state']=='pending' for step in card['steps'])
     monkeypatch.setattr('sessionquant.session_window.schedule_times',lambda now:None)
-    assert focus_cards(state,assessment,now=NOW)[0]['title']=='판단 대기'
+    assert focus_cards(state,assessment,now=NOW)[0]['title']=='분봉 기준 미확인'
     state['updated_at']=(NOW-timedelta(hours=1)).isoformat()
     assert focus_cards(state,assessment,now=NOW)[0]['title']=='목록 갱신 대기'
 

@@ -62,15 +62,8 @@ def usd(value: Any) -> str:
 
 
 def timestamp(value: Any, *, short: bool = False) -> str:
-    if not value:
-        return "—"
-    try:
-        date = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        if date.tzinfo is None:
-            return "시각 확인 필요"
-        return date.astimezone(SEOUL).strftime("%m.%d %H:%M:%S" if short else "%Y.%m.%d %H:%M:%S KST")
-    except (TypeError, ValueError):
-        return str(value)
+    from sessionquant.dashboard.time_display import timestamp as display_timestamp
+    return display_timestamp(value, format="%m.%d %H:%M" if short else "%Y.%m.%d %H:%M KST")
 
 
 def event_health(runtime: dict, now: datetime | None = None, *, max_age: float = 5.0) -> dict:
@@ -829,7 +822,7 @@ def render_pipeline_dashboard(repo, state: dict, tables: dict[str, list[dict]], 
                 dataframe(logs)
         with st.expander("저장 경로", expanded=False):
             st.write(str(db_path.resolve()))
-    st.markdown(f'<div class="footer">PennyQuant · 화면 갱신 {datetime.now(timezone.utc).astimezone(SEOUL).strftime("%Y.%m.%d %H:%M:%S KST")} · 조건을 충족하지 않으면 거래하지 않습니다.</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="footer">PennyQuant · 화면 갱신 {datetime.now(timezone.utc).astimezone(SEOUL).strftime("%Y.%m.%d %H:%M KST")} · 조건을 충족하지 않으면 거래하지 않습니다.</div>', unsafe_allow_html=True)
 
 
 def render_dashboard(db_path: Path, report_path: Path, requested_mode: str = "auto") -> None:
@@ -944,7 +937,7 @@ def render_dashboard(db_path: Path, report_path: Path, requested_mode: str = "au
             else:
                 system_tab(state, tables, report, db_path, report_path, manual_halt, synthetic, health)
         purpose = "토스 현재가를 관측하는 읽기 전용 환경" if observing else "수익성을 검증하는 연구·모의매매 환경"
-        st.markdown(f'<div class="footer">PennyQuant v0.1.0 MVP · 화면 갱신 {datetime.now(timezone.utc).astimezone(SEOUL).strftime("%Y.%m.%d %H:%M:%S KST")} · {purpose}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="footer">PennyQuant v0.1.0 MVP · 화면 갱신 {datetime.now(timezone.utc).astimezone(SEOUL).strftime("%Y.%m.%d %H:%M KST")} · {purpose}</div>', unsafe_allow_html=True)
     finally:
         if repo:
             repo.close()

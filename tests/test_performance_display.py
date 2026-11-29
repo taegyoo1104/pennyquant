@@ -49,7 +49,7 @@ def test_daily_records_keep_us_dates_and_cumulative_dollars_distinct_from_daily_
     visible=daily_performance_rows(points)
     assert visible[0]['거래일 (미국)']=='2026-11-20'
     assert visible[0]['하루 시작 자산 ($)']=='$99.46'
-    assert visible[1]['마지막 기록 (KST)']=='2026-11-20 12:59:00'
+    assert visible[1]['마지막 기록 (KST)']=='2026-11-20 12:59'
     assert visible[1]['신규 매수 중지']=='아니요'
     assert rows==original
 

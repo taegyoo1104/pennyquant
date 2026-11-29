@@ -83,16 +83,9 @@ def usd(value: Any) -> str:
 
 
 def timestamp(value: Any) -> str:
-    """시간대가 명시된 시각만 KST로 변환한다."""
-    if not value:
-        return "—"
-    try:
-        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        if parsed.tzinfo is None:
-            return "시간대 확인 필요"
-        return parsed.astimezone(SEOUL).strftime("%m.%d %H:%M:%S KST")
-    except (TypeError, ValueError, OverflowError):
-        return "시각 확인 필요"
+    """저장 시각은 그대로 두고 한국시간 시·분만 표시한다."""
+    from sessionquant.dashboard.time_display import timestamp as display_timestamp
+    return display_timestamp(value)
 
 
 def age_seconds(value: Any, now: datetime) -> float | None:
@@ -126,10 +119,14 @@ def load_database(path: str | Path, *, page=None, news_section=None, panel=None)
     repository = None
     source = 'connection'
     started = monotonic()
+    deadline = started + 6
 
     def read(name, operation):
         nonlocal source, started
         source, started = name, monotonic()
+        if started >= deadline:
+            from sessionquant.database.dashboard_read import DashboardReadTimeout
+            raise DashboardReadTimeout('이번 화면의 조회 시간을 넘었습니다.')
         value = operation()
         pending.discard(name)
         return value
@@ -143,11 +140,11 @@ def load_database(path: str | Path, *, page=None, news_section=None, panel=None)
         result.backend = database_backend()
         if result.backend == "sqlite" and not Path(path).exists():
             return result
-        repository = Repository(path, initialize=False)
-        from contextlib import nullcontext
-        with repository.transaction() if hasattr(repository,'transaction') else nullcontext():
+        repository = Repository(path, initialize=False, dashboard=True)
+        from sessionquant.database.dashboard_read import read_budget
+        with read_budget(repository, seconds=max(0.001, deadline - monotonic())):
             if include_state:
-                result.state = read('state', repository.load_dashboard_state if page in {'대시보드','시스템·설정'} else repository.load_state) or {}
+                result.state = read('state', repository.load_dashboard_state) or {}
             for name in controls:
                 key, _ = CONTROLS[name]
                 value = read(name, lambda: repository.get_control(key))
@@ -188,8 +185,16 @@ def load_database(path: str | Path, *, page=None, news_section=None, panel=None)
                     and row['client_id'] != latest.get('client_id')
                     and not row.get('reason')))
                 if older_order_ids:
-                    orders = read('history_orders', lambda: repository.get_records('orders', older_order_ids))
+                    orders = read('history_orders', lambda: repository.load_dashboard_orders(older_order_ids))
                     result.tables['orders'].extend(orders.values())
+            elif page == '매매 내역' and include_state and result.tables['executions']:
+                # 과거 체결의 사유만 복원한다. 전체 복구 장부를 읽지 않으며 충돌도 그대로 남긴다.
+                ids = list(dict.fromkeys(row['client_id'] for row in result.tables['executions']
+                    if str(row.get('side')).lower() == 'sell' and not row.get('reason')
+                    and isinstance(row.get('client_id'), str) and 0 < len(row['client_id']) <= 200))
+                if ids:
+                    orders = read('history_orders', lambda: repository.load_dashboard_orders(ids, recovery_state=True))
+                    result.state.setdefault('broker', {})['orders'] = orders
             if include_fred:
                 result.fred_references = read('fred_references', lambda: repository.recent('fred_reference_observations', limit=30))
             if include_news:
@@ -208,7 +213,7 @@ def load_database(path: str | Path, *, page=None, news_section=None, panel=None)
         code = exc.code if isinstance(exc, MySQLRepositoryError) else None
         result.unavailable = pending | {source}
         suffix = f' (DB 오류 {code})' if code is not None else ''
-        result.error = f"{SOURCE_LABELS[source]} 기록을 읽지 못했습니다{suffix}. 조회가 끝난 자료만 표시하며, 나머지는 다음 갱신 때 다시 확인합니다."
+        result.error = f"{SOURCE_LABELS.get(source, '화면 자료')} 기록을 읽지 못했습니다{suffix}. 조회가 끝난 자료만 표시하며, 나머지는 다음 갱신 때 다시 확인합니다."
         logging.getLogger(__name__).warning(
             'dashboard_read_failed page=%s source=%s elapsed_seconds=%.3f error_type=%s mysql_code=%s',
             page or 'all', source, monotonic()-started, type(exc).__name__, code)
@@ -497,10 +502,14 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
         if data.connected and view['environment']=='PAPER_LOCAL':
             from sessionquant.database.repository import Repository
             from sessionquant.trading_controls import render_controls
+            from sessionquant.dashboard.access import is_admin
             from contextlib import closing
-            with closing(Repository(path, initialize=False)) as repo:
-                positions=(data.state.get('broker') or {}).get('positions') or {}
-                render_controls(repo,positions=[{'symbol':s,**r} for s,r in positions.items()],environment=view['environment'])
+            positions=(data.state.get('broker') or {}).get('positions') or {}
+            if not is_admin() or inspection_mode():
+                render_controls(None, positions=[], environment=view['environment'], ledger_state=data.state)
+            else:
+                with closing(Repository(path, initialize=False)) as repo:
+                    render_controls(repo,positions=[{'symbol':s,**r} for s,r in positions.items()],environment=view['environment'],ledger_state=data.state)
         from sessionquant.dashboard.summary_panels import render_actual_account
         if view['environment']=='LIVE_LOCAL': render_actual_account(data.actual_account,data.account_status)
         from sessionquant.dashboard.overview import filter_trades
@@ -537,7 +546,12 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
         cost_repo=None
         try:
             cost_repo=open_cost_repository(usage_path or path,environment=usage_environment)
-            health=cost_repo.get_control('llm_provider_health',{}) if cost_repo else {}
+            from sessionquant.database.dashboard_read import read_budget
+            if cost_repo:
+                with read_budget(cost_repo, seconds=2):
+                    health=cost_repo.get_control('llm_provider_health',{})
+            else:
+                health={}
             if health.get('code') not in {None,'UNKNOWN','AVAILABLE'}:st.warning(health.get('message','LLM 사용 상태 확인 필요'))
         except Exception:st.caption('LLM 상태 미확인')
         finally:
@@ -578,6 +592,8 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
                  "수량": str(row.get("qty", "")), "체결 수량": str(row.get("filled_qty", "")), "사유": row.get("reason", ""),
                  "생성 시각": timestamp(row.get("created_at"))} for row in order_page], "선택한 조건에서 표시할 주문이 없습니다.")
         if view['environment'] == 'PAPER_LOCAL':
+            from sessionquant.dashboard.order_timeline import render_order_timeline
+            render_order_timeline(data, path, scope='trades')
             from sessionquant.dashboard.trade_reasons import fill_timing_label
             st.caption('모의 체결 모델: '+str(data.context.get('paper_fill_model','기존 기록·미확인'))+' · 접수·지연·유동성은 가정이며 실제 증권사 체결을 보장하지 않습니다.')
             if data.context.get('submission_quote_buys'):

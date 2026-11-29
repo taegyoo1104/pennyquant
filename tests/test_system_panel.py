@@ -25,7 +25,7 @@ def test_processing_records_keep_real_results_and_each_record_timestamp():
     visible, unknown = display_rows(pipeline_rows(records))
     assert records == original
     assert not unknown
-    assert all(row['기록 시각'] == '11.15 18:39:58 KST' for row in visible)
+    assert all(row['기록 시각'] == '11.15 18:39 KST' for row in visible)
     assert len({row['작업'] for row in visible}) == 6
     assert visible[0]['내용'] == '집중 분석 대상 0종목'
     assert visible[1]['내용'] == '자료 준비 26종목 · 자료 부족으로 제외 24종목'
@@ -67,7 +67,7 @@ def test_system_page_renders_processing_summary_and_preserves_full_original(tmp_
     assert not app.exception
     table = next(frame.value for frame in app.dataframe if '작업' in frame.value.columns)
     assert table.iloc[0]['작업'] == '집중 분석 종목 선정'
-    assert table.iloc[0]['기록 시각'] == '11.15 18:39:58 KST'
+    assert table.iloc[0]['기록 시각'] == '11.15 18:39 KST'
     assert not app.json
     app.toggle(key='dashboard_raw_data').set_value(True).run()
     assert not app.exception

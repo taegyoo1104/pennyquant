@@ -8,6 +8,7 @@ from ..market.bars import session_bounds
 from ..models import utc
 from .home_cards import CARD_STYLE, _positive
 from .reference_panel import observed_price, stream_price_observation
+from .time_display import timestamp as display_timestamp
 
 BENCHMARKS = {'SPY':'S&P 500', 'QQQ':'나스닥 100', 'SOXX':'미국 반도체 ETF'}
 COLORS = {'up':'#f87171', 'down':'#60a5fa', 'flat':'#94a3b8'}
@@ -76,7 +77,7 @@ def benchmark_cards(view, now=None, *, symbols=None, stream=None, closing=None):
             'price_status':'최근 수신' if fresh else '이전 가격' if price else '수신 대기',
             'price_fresh':fresh, 'tone':tone, 'reference':reference, 'reference_label':reference_label,
             'change':f'{change:+.2f}%' if change is not None else '전일 대비 확인 중',
-            'time_label':latest['event_at'].astimezone(KST).strftime('%m.%d %H:%M:%S KST') if price else '가격 수신을 기다려요.',
+            'time_label':display_timestamp(latest['event_at']) if price else '가격 수신을 기다려요.',
             'points':points, 'trend_status':'최근 1시간 · 1분봉 종가' if trend_fresh else '이전 분봉 기록' if points else '분봉 수집 중'})
         if stream and stream.get('enabled'):
             _stream_card(cards[-1],stream,now)
@@ -147,7 +148,7 @@ def _stream_card(card,stream,now):
     card.update(price=f'${price:,.2f}' if price else '—',price_kind=kind,price_status=status,price_fresh=fresh,
         change=f'{change:+.2f}%' if change is not None else '전일 대비 확인 중',
         tone='up' if change is not None and change>0 else 'down' if change is not None and change<0 else 'flat',
-        time_label=event.astimezone(KST).strftime('%m.%d %H:%M:%S KST') if event else '체결가 수신을 기다려요.',
+        time_label=display_timestamp(event) if event else '체결가 수신을 기다려요.',
         points=[(datetime.fromtimestamp(r[0]/1000,timezone.utc),Decimal(r[1])) for r in points],
         segments=[r[2] for r in points],chart_kind='trade',sample_seconds=60,
         trend_status='정규장 개장부터 · 1분 간격 체결가' if points else '실시간 체결가 수신 대기')

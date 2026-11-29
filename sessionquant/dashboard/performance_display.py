@@ -78,7 +78,7 @@ def daily_performance_points(rows, now):
             '하루 시작 자산':_money(base),
             '누적 실현손익':_money(row.get('realized_pnl'), signed=True),
             '신규 매수 중지':'예' if row.get('halted') is True else '아니요' if row.get('halted') is False else '—',
-            '마지막 기록':at.astimezone(seoul).strftime('%Y-%m-%d %H:%M:%S')})
+            '마지막 기록':at.astimezone(seoul).strftime('%Y-%m-%d %H:%M')})
     return points
 
 

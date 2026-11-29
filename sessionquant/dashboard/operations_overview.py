@@ -215,6 +215,8 @@ def render_operations(data, view, path, *, panel=None):
         st.markdown(focus_cards_html(focus), unsafe_allow_html=True)
     if not closed and data.context.get('strategy') == 'pullback_simple':
         st.caption('눌림목 전략 · 상승 → 잠시 조정 → 반등 확인 순서로 살펴봅니다. 조건을 충족해도 주문 제한에 따라 기다릴 수 있습니다.')
+    from .symbol_detail import render_symbol_details
+    render_symbol_details(data, focus, path, now=now)
     st.markdown('<div class="sq-section"><h2>보유 종목</h2><p>모의 장부 기준</p></div>', unsafe_allow_html=True)
     if view['positions']:
         holdings = ''.join('<div class="sq-holding"><strong>'+escape(str(r['종목']))+'</strong>'
@@ -235,7 +237,7 @@ def render_operations(data, view, path, *, panel=None):
     else:
         st.caption('조회 범위에 모의 체결 기록이 없습니다.')
     from .trade_cards import render_trade_history
-    render_trade_history(data)
+    render_trade_history(data, path=path)
     if not can_browse():
         if panel is None:
             render_home_news(data)

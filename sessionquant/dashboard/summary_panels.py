@@ -11,12 +11,18 @@ def open_cost_repository(path,*,environment=None):
     from ..database.repository import Repository
     if database_backend()=='mysql' and environment:
         from ..database.mysql_repository import MySQLRepository
-        return MySQLRepository(path,replace(MySQLConfig.from_env(),environment=environment,namespace=None), initialize=False)
+        return MySQLRepository(path,replace(MySQLConfig.from_env(),environment=environment,namespace=None), initialize=False, dashboard=True)
     if database_backend()=='sqlite' and not Path(path).exists(): return None
-    return Repository(path, initialize=False)
+    return Repository(path, initialize=False, dashboard=True)
 
 
 def cost_summary(repo,now=None):
+    from ..database.dashboard_read import read_budget
+    with read_budget(repo):
+        return _cost_summary(repo,now)
+
+
+def _cost_summary(repo,now=None):
     now=now or datetime.now(timezone.utc)
     months=repo.get_control('session_llm_budget_v1',{})
     spent=sum((decimal(row.get('spent','0'),nonnegative=True) for row in months.values()),Decimal(0)) if months else None
