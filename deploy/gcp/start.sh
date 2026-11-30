@@ -20,7 +20,6 @@ if [[ -n "$sq_app" ]]; then
     [[ "$sq_app" == app && "$sq_command" == '["python","-m","sessionquant.inspection_dashboard"]' ]] || {
         echo '매매 프로그램이 이미 실행 중입니다. 먼저 정상 종료하세요.' >&2; exit 1;
     }
-    "${compose[@]}" stop -t 180 app
 fi
 systemctl disable --now sessionquant-cost-guard.timer
 systemctl stop sessionquant-market-close.timer sessionquant-run-limit.timer 2>/dev/null || true
@@ -28,6 +27,11 @@ systemctl reset-failed sessionquant-market-close.service sessionquant-run-limit.
 if [[ -e /etc/sessionquant/storage-blocked ]]; then
     echo '저장 공간 점검이 필요합니다. 복구·백업 확인 후 storage-blocked 표시를 해제하세요.' >&2
     exit 1
+fi
+# 수동 시작이 실패해도 같은 날 자동 타이머가 백업·준비 작업을 반복하지 않는다.
+python3 deploy/gcp/auto_operating.py attempt
+if [[ -n "$sq_app" ]]; then
+    "${compose[@]}" stop -t 180 app
 fi
 bash deploy/gcp/maintenance_ui.sh stop
 python3 deploy/gcp/storage_check.py --minimum-mib 2048
@@ -65,6 +69,13 @@ if ((delay == 0)); then
     bash deploy/gcp/inspect.sh
     exit 0
 fi
+# 앱 건강 확인은 최대 480초 걸린다. 그동안 마감 예약이 실행되어 잠금에 막히지 않도록
+# 유지보수 직후 다시 계산한 마감 예약까지의 시간이 15분 미만이면 점검 화면을 유지한다.
+if ((delay < 900)); then
+    echo '마감 예약이 임박해 운영 모드로 전환하지 않고 점검 화면을 유지합니다.'
+    bash deploy/gcp/inspect.sh
+    exit 0
+fi
 sq_close_usec=$(shutdown_usec "$delay")
 systemd-run --unit=sessionquant-market-close --on-boot="${sq_close_usec}us" \
     --property=Type=oneshot --property=TimeoutStartSec=16200 \
@@ -80,4 +91,6 @@ fi
 # 서비스 시한 안에 DB 시작과 앱 유예 및 검사 시간을 확보한다.
 # 두 서비스가 모두 정상 상태가 되면 Compose가 즉시 반환한다.
 "${compose[@]}" up -d --wait --wait-timeout 480
+# 같은 거래일에 운영자가 종료한 실행을 자동 전환 타이머가 다시 켜지 않게 한다.
+python3 deploy/gcp/auto_operating.py mark
 echo '예열 후 대시보드에 접속해 매매 시작을 누르세요. 이번 실행의 장 마감·최대 20시간 종료를 예약했습니다. VM은 자동 종료하지 않습니다.'

@@ -120,7 +120,8 @@ def test_close_saves_backs_up_and_opens_inspection_without_poweroff(tmp_path,fai
 
 
 @pytest.mark.skipif(os.name=='nt',reason='GCE Linux shell scripts')
-@pytest.mark.parametrize('delay,error,started',[(7200,False,True),(0,False,False),(0,True,False)])
+@pytest.mark.parametrize('delay,error,started',[(7200,False,True),(900,False,True),
+                                             (899,False,False),(0,False,False),(0,True,False)])
 def test_start_arms_shutdown_before_starting_app(tmp_path,delay,error,started):
     root=tmp_path/'repo';root.mkdir()
     (root/'deploy/gcp').mkdir(parents=True)
@@ -132,7 +133,8 @@ def test_start_arms_shutdown_before_starting_app(tmp_path,delay,error,started):
     executable(bindir/'systemctl','echo "systemctl $*" >> "$CALLS"\nif [[ "$1" == is-active ]]; then exit 3; fi\n')
     executable(bindir/'systemd-run','echo "timer $*" >> "$CALLS"\n')
     # 알려진 단조 시계 기준 시각에 요청한 지연을 더하며, 저장소는 별도로 다룬다.
-    executable(bindir/'python3','if [[ "$1" == - ]]; then echo "$((1000000000 + $2 * 1000000))"; fi\n')
+    executable(bindir/'python3','if [[ "$1" == - ]]; then echo "$((1000000000 + $2 * 1000000))"; '
+               'elif [[ "$1" == deploy/gcp/auto_operating.py ]]; then echo operating-$2 >> "$CALLS"; fi\n')
     script=tmp_path/'start.sh'
     script.write_text((DEPLOY/'start.sh').read_text().replace('/opt/sessionquant',str(root))
                       .replace('/etc/sessionquant', str(tmp_path/'etc')))
@@ -143,8 +145,10 @@ def test_start_arms_shutdown_before_starting_app(tmp_path,delay,error,started):
     apps=[i for i,line in enumerate(lines) if ' up -d --wait' in line and not line.endswith(' db')]
     assert len(timers)==(2 if started else 0) and bool(apps) is started
     assert ('inspection' in lines) is (not started)
+    assert ('operating-mark' in lines) is started
     if started:
         assert timers[-1]<apps[0]
+        assert lines.index('operating-mark') > apps[0]
         for index,seconds in zip(timers,(delay,72000)):
             assert f'--on-boot={1_000_000_000+seconds*1_000_000}us' in lines[index]
             assert '--on-active' not in lines[index]

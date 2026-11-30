@@ -1,0 +1,11 @@
+[Unit]
+Description=Check trading-day operating readiness every five minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=5min
+AccuracySec=5s
+Unit=sessionquant-auto-operating.service
+
+[Install]
+WantedBy=timers.target

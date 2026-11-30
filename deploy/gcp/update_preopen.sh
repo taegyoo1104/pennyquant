@@ -185,6 +185,10 @@ assert not is_admin() and d.connected and not d.error, "공개 화면 DB 조회 
     fi
     python3 deploy/gcp/check_public_routes.py --ready
 fi
+# 처음 활성화는 운영자가 선택하며 이후 배포에서는 선택한 자동 전환을 유지한다.
+if [[ -f /etc/sessionquant/auto-operating-enabled ]]; then
+    systemctl enable --now sessionquant-auto-operating.timer
+fi
 systemctl list-timers --all 'sessionquant-*' --no-pager
 "${compose[@]}" ps
 if [[ "$sq_mode" == --off-hours ]]; then
