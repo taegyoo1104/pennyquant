@@ -258,6 +258,7 @@ COLUMNS = {
     'session_open':'개장 시각','session_close':'폐장 시각','expected_minutes':'필요 분봉 수',
     'observed_minutes':'수집 분봉 수','missing_minutes':'빠진 분봉 수','missing_rate':'누락 비율',
     'conflicting_minutes':'값이 다른 분봉 수','five_count':'5분봉 수','fifteen_count':'15분봉 수',
+    'strategy_conflicting_minutes':'전략 입력 충돌 분봉 수',
     'five_coverage':'5분봉 확보율','fifteen_coverage':'15분봉 확보율','five_expected':'필요 5분봉 수',
     'fifteen_expected':'필요 15분봉 수','last_closed_at':'마지막 확정봉','last_received_at':'마지막 수신',
     'age_seconds':'자료 경과(초)','latest_receipt_lag_seconds':'수신 지연(초)','price_adjustment':'가격 조정',

@@ -74,6 +74,26 @@ def test_precise_boundary_validation_remains_even_when_labels_hide_seconds():
     assert result['code'] == 'BAR_UPDATE_WAIT' and not result['current']
 
 
+@pytest.mark.parametrize('value', [None, True, -1, 1.0, '0', {}, []])
+def test_invalid_strategy_conflict_scope_preserves_legacy_conflict_evidence(value):
+    _, assessments = snapshots()
+    saved = assessments['rows'][0]
+    saved.update(bar_conflicts=1, strategy_bar_conflicts=value)
+    assert assessment_freshness(saved, now=NOW)['code'] == 'BAR_CONFLICT'
+
+
+def test_collection_only_conflict_does_not_override_bar_or_evaluation_freshness():
+    _, assessments = snapshots()
+    saved = assessments['rows'][0]
+    saved.update(bar_conflicts=1, strategy_bar_conflicts=0)
+    assert assessment_freshness(saved, now=NOW)['current']
+    saved['progress'].update(five_at=NOW.replace(minute=40).isoformat(),
+                             fifteen_at=NOW.replace(minute=30).isoformat())
+    assert assessment_freshness(saved, now=NOW)['code'] == 'BAR_UPDATE_WAIT'
+    saved['evaluated_at'] = (NOW-timedelta(minutes=3)).isoformat()
+    assert assessment_freshness(saved, now=NOW)['code'] == 'EVALUATION_STALE'
+
+
 def test_status_table_reports_same_delay_without_claiming_the_collector_is_running():
     state, assessments = snapshots()
     assessments['rows'][0]['evaluated_at'] = (NOW-timedelta(minutes=3)).isoformat()

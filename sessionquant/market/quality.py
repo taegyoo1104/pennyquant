@@ -51,6 +51,9 @@ def bar_quality(bars, symbol, now, *, through=None):
     from .candle_revisions import conflict_details
     conflict_times = conflict_details(raw, now)
     conflicts = len(conflict_times)
+    # 사용 가능한 마지막 5분봉이 충돌 때문에 뒤로 밀려도, 지금 필요한
+    # 확정 5분봉까지의 충돌은 전략 화면에서 계속 구분한다.
+    strategy_cutoff = opened+timedelta(minutes=count//5*5)
     # 확보율 기준 시각 때문에 오래된 피드가 신선해 보이면 안 된다. 반대로 이후의
     # 유효한 분봉은 5분 신호에 포함되지 않아도 신선도를 입증할 수 있다.
     last = available[-1] if available else None
@@ -69,6 +72,7 @@ def bar_quality(bars, symbol, now, *, through=None):
         missing_rate=len(missing)/count if count else None, missing_examples=[t.isoformat() for t in missing[:5]],
         explicit_zero_volume_minutes=sum(b.volume == 0 for b in valid.values()),
         identical_duplicates=max(0,len(raw)-sum(len(v) for v in versions.values())), conflicting_minutes=conflicts,
+        strategy_conflicting_minutes=sum(t <= strategy_cutoff for t in conflict_times),
         conflicting_examples=[t.isoformat() for t in conflict_times[:5]],
         five_count=len(five), five_expected=count//5, fifteen_count=len(fifteen), fifteen_expected=count//15,
         five_coverage=len(five)/(count//5) if count//5 else None,

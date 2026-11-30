@@ -50,7 +50,12 @@ def assessment_freshness(saved, *, now, max_age=120):
         elapsed = '1분 미만' if age < 60 else f'{int(age//60)}분'
         return waiting('EVALUATION_STALE', '분석 갱신 지연',
                        f'마지막 평가 후 {elapsed} 동안 새 판단 기록이 없어요. 시세 수신과 전략 판단은 별도예요.')
-    if type(saved.get('bar_conflicts')) is int and saved['bar_conflicts'] > 0:
+    conflicts = saved.get('strategy_bar_conflicts')
+    # 새 확정 5분봉 이후 수집 중인 분봉의 충돌로 현재 전략 단계를 숨기지 않는다.
+    # 구버전·잘못된 범위 정보는 기존 충돌 근거를 보수적으로 유지한다.
+    if type(conflicts) is not int or conflicts < 0:
+        conflicts = saved.get('bar_conflicts')
+    if type(conflicts) is int and conflicts > 0:
         return waiting('BAR_CONFLICT', '분봉 값 충돌', '같은 분봉의 값이 달라 재확인이 필요해요. 확인 전 매수는 보류해요.')
     if five is None or fifteen is None:
         if progress.get('stage') == 'DATA_WAIT':
