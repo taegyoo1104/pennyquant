@@ -22,7 +22,7 @@ def test_blocked_briefing_shows_existing_recent_news_with_no_new_generated_claim
     assert '주주 영향은 미확인으로 분류함' in html and 'UNKNOWN' not in html
     assert 'LOW·HIGH·GOOD' in html and view == original
     assert '<script>' not in html and '&lt;script&gt;' in html
-    assert '내용 확인 필요' in html and '11.20 23:00:00 KST' in html
+    assert '내용 확인 필요' in html and '11.20 23:00 KST' in html
     assert '600 / 600' in budget_caption(view)
     for invalid in ({'llm_call_ids':[]}, {'published_at':'2026-11-18T13:00:00Z'},
                     {'analyzed_at':'2026-11-20T16:00:00Z'}, {'summary':''}):
@@ -116,7 +116,7 @@ def test_home_briefing_renders_complete_long_saved_text_as_escaped_items(status)
     for line in text.splitlines():
         assert '<li>'+escape(line)+'</li>' in card
     assert '<script>' not in card and '…' not in card
-    assert all(label in card for label in ('시장 뉴스', '전략 상태', '최근 모의매매', '11.20 02:00:34 KST'))
+    assert all(label in card for label in ('시장 뉴스', '전략 상태', '최근 모의매매', '11.20 02:00 KST'))
     assert card.count('<section') == 3
     if status != 'SUCCEEDED':
         assert any('이전 분석 시점' in c.value for c in app.caption)
@@ -135,8 +135,8 @@ def test_detailed_fallback_labels_the_saved_content_source_time_and_provenance(s
     app=AppTest.from_string(script).run()
     assert not app.exception
     source_labels=[row.value for row in app.caption if row.value.startswith('입력 기준 ')]
-    assert len(source_labels)==1 and '11.20 02:00:34 KST' in source_labels[0]
-    assert '11.20 02:05:34 KST' not in source_labels[0]
+    assert len(source_labels)==1 and '11.20 02:00 KST' in source_labels[0]
+    assert '11.20 02:05 KST' not in source_labels[0]
     assert any('이전에 저장한 시장 설명' in row.value for row in app.markdown)
     synthetic_warnings=[row.value for row in app.info if '합성 자료에 대한 설명' in row.value]
     assert bool(synthetic_warnings)==saved_synthetic
@@ -150,10 +150,10 @@ def test_preopen_briefing_separates_current_wait_from_an_old_limit_record():
                             f'render_explanation_summary({view!r})').run()
     assert not app.exception
     card=next(e.value for e in app.markdown if '<h3>AI 브리핑</h3>' in e.value)
-    assert '개장 대기' in card and '11.20 23:30:00 KST' in card
+    assert '개장 대기' in card and '11.20 23:30 KST' in card
     assert '한도' not in card
     previous=next(c.value for c in app.caption if c.value.startswith('이전 분석 시도'))
-    assert '11.20 05:00:00 KST' in previous and '현재 한도 상태를 다시 확인한 결과는 아닙니다' in previous
+    assert '11.20 05:00 KST' in previous and '현재 한도 상태를 다시 확인한 결과는 아닙니다' in previous
 
 
 def test_regular_session_limit_is_still_visible_as_a_limit():

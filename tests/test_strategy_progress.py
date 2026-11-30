@@ -24,7 +24,8 @@ def test_dashboard_invalidates_old_approved_stage_at_new_bar_boundary():
     original,now=data()
     p=progress(original)
     view={'status':'VALID','updated_at':now.isoformat(),'items':[{
-        'ticker':'AAPL','focused':True,'last_price':'100','last_price_at':now.isoformat()}]}
+        'ticker':'AAPL','focused':True,'last_price':'100','last_price_at':now.isoformat(),
+        'focus_monitor_until':(now+timedelta(minutes=20)).isoformat()}]}
     saved={'rows':[{'symbol':'AAPL','evaluated_at':now.isoformat(),'progress':p,
                    'order_status':'APPROVED','signal_present':True}]}
     first=focus_rows(view,now,assessments=saved)[0]

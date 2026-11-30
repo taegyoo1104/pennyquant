@@ -1,5 +1,8 @@
 """화면에서만 쓰는 쉬운 이름. 저장된 코드와 분석 원문은 변경하지 않는다."""
 import re
+from datetime import datetime
+
+from .time_display import is_timestamp, timestamp
 
 LABELS = {
     'toss:market_reference:v1.2.28': '토스증권',
@@ -292,6 +295,7 @@ def display_rows(rows):
                 unknown = unknown or any(not row['known'] for row in blocker_details(item))
                 return blocker_summary(item)
         if isinstance(item,bool):return '예' if item else '아니요'
+        if isinstance(item,datetime):return timestamp(item)
         if isinstance(item,dict):
             if any(k not in COLUMNS and not re.search('[가-힣]',k) for k in item):unknown=True
             return ' · '.join(f'{COLUMNS.get(k,k if re.search("[가-힣]",k) else "추가 정보")}: {value(v,k)}' for k,v in item.items())
@@ -299,6 +303,7 @@ def display_rows(rows):
         if not isinstance(item,str):return item
         if key in {'제목','원문','원문 근거','분류 이유','분석 근거','title','body','evidence','article_url',
                    'symbol','ticker','종목','종목·주제','id','모델','계좌 검증 범위'} or 'ID' in key:return item
+        if is_timestamp(item):return timestamp(item)
         if item in LABELS:return LABELS[item]
         if item.startswith(('http://','https://')):return item
         if item.startswith('rss:'):return 'RSS 피드'

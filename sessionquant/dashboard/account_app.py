@@ -43,7 +43,7 @@ def render(path):
         return
     received=datetime.fromisoformat(snapshot['received_at'])
     age=(datetime.now(timezone.utc)-received).total_seconds()
-    st.caption('마지막 조회: '+received.astimezone(ZoneInfo('Asia/Seoul')).strftime('%Y-%m-%d %H:%M:%S KST'))
+    st.caption('마지막 조회: '+received.astimezone(ZoneInfo('Asia/Seoul')).strftime('%Y-%m-%d %H:%M KST'))
     if status.get('status')=='error': st.error(status.get('message','계좌 갱신 실패'))
     if age>60: st.warning('60초 이상 지난 기록입니다. 조회 프로그램이 실행 중인지 확인하세요.')
     for issue in snapshot.get('issues',[]): st.warning(issue)

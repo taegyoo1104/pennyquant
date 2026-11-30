@@ -1,5 +1,5 @@
 """원격 조회 없이 실행 중인 대시보드 이미지에 내장된 식별정보를 표시한다."""
-from datetime import datetime, timedelta, timezone
+from .time_display import timestamp
 
 from ..build_info import read_build_info
 
@@ -16,7 +16,7 @@ def version_summary(info):
         'source_label': {'reviewed_archive': '지정한 커밋으로 만든 이미지',
                          'working_tree': '작업 폴더로 만든 이미지 · 수정 포함 가능',
                          'unknown': '코드 버전 미확인'}[source],
-        'built_at': datetime.fromisoformat(built_at).astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
+        'built_at': timestamp(built_at, format='%Y-%m-%d %H:%M KST')
                     if built_at else '미확인',
     }
 
