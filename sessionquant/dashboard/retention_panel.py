@@ -83,6 +83,7 @@ def retention_summary(report, now=None):
     now = now or datetime.now(timezone.utc)
     observed = _mapping(report.get('observability'))
     policy = _mapping(report.get('policy'))
+    continuous = _mapping(report.get('maintenance')).get('continuous_lease') is True
     backlog = observed.get('backlog_status')
     attention = observed.get('attention')
     status = report.get('status')
@@ -114,13 +115,17 @@ def retention_summary(report, now=None):
         'backlog': _rows(observed.get('eligible_backlog_min'), exact=backlog == 'CLEAR'),
         'oldest_eligible_age': '해당 없음' if backlog == 'CLEAR' else _days(observed.get('oldest_eligible_age_days')),
         'stop_reason': {'ROW_LIMIT': '검사 행 수 한도 도달', 'TIME_LIMIT': '검사 시간 한도 도달',
-                        'QUERY_TIMEOUT': 'DB 조회 시간 초과 · 정리 미완료', 'PASS_COMPLETE': '이번 검사 순회 종료'}.get(observed.get('stop_reason'), '종료 사유 미기록'),
-        'tables': [], 'observation_issues': 0,
+                        'QUERY_TIMEOUT': 'DB 조회 시간 초과 · 정리 미완료', 'PASS_COMPLETE': '이번 검사 순회 종료',
+                        'SESSION_COMPLETE': '연속 정리 검사 완료'}.get(observed.get('stop_reason'), '종료 사유 미기록'),
+        'tables': [], 'observation_issues': 0, 'observation_omissions': 0,
     }
     for kind, raw in _mapping(report.get('tables')).items():
         table = _mapping(raw)
         observation = _mapping(table.get('observation'))
         generation = _mapping(observation.get('generation'))
+        omitted = continuous and table.get('observation') in (None, {})
+        if omitted:
+            summary['observation_omissions'] += 1
         if observation.get('status') in {'FAILED', 'BUDGET_EXHAUSTED', 'SKIPPED_BUDGET'}:
             summary['observation_issues'] += 1
         interval = _number(generation.get('interval_seconds'))
@@ -132,7 +137,7 @@ def retention_summary(report, now=None):
             '신규 저장 관측': _rows(generation.get('rows_min'), exact=generation.get('exact') is True),
             '신규 관측 기간': _duration(interval) if interval else '기준 미확인',
             '신규 관측 시각': _timestamp(generation.get('measured_at')),
-            '보조 통계 상태': observation_status(observation),
+            '보조 통계 상태': '연속 정리 · 보조 집계 생략' if omitted else observation_status(observation),
         })
     return summary
 
@@ -153,6 +158,9 @@ def render_retention(st, report):
     st.caption(f"{summary['stop_reason']} · 한 번의 검사 한도 {summary['limit']}")
     if summary['observation_issues']:
         st.caption(f"보조 통계 {summary['observation_issues']}개 자료에서 일부 미확인 · 자료 정리 결과와 구분합니다. 아래 상태를 확인하세요.")
+    if summary['observation_omissions']:
+        st.caption(f"연속 정리 중 DB 부하를 줄이기 위해 {summary['observation_omissions']}개 자료의 남은 대상·신규 저장 보조 집계를 생략했습니다. "
+                   '이번 삭제는 기록된 삭제 결과이며, 미확인은 0을 뜻하지 않습니다.')
     if summary['tables']:
         st.dataframe(summary['tables'], hide_index=True, width='stretch')
     st.caption('순회 완료는 남은 정리 대상이 없다는 뜻이 아닙니다. 최소 수량은 확인한 하한이며, 미확인은 0이 아닙니다. '
