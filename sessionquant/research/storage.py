@@ -1,4 +1,4 @@
-"""Bounded diagnostic copies only; financial/recovery records never use this budget."""
+"""크기를 제한한 진단용 복사본 전용이며 금융/복구 기록에는 이 예산을 사용하지 않는다."""
 from dataclasses import asdict, dataclass
 from datetime import date
 import json
@@ -74,8 +74,8 @@ def due(repo, policy, stream, now, *, urgent=False):
     if state['bytes'] >= policy.daily_bytes or state['records'] >= policy.daily_records or state.get('limited'):
         return False
     stamp = state['last_capture'].get(stream)
-    # Cache is only a conservative fast path. Actual admission rereads the
-    # transactional budget, so restarts cannot grant a fresh daily quota.
+    # 캐시는 보수적인 빠른 경로일 뿐이다. 실제 수용 여부는 트랜잭션 예산을
+    # 다시 읽어 결정하므로 재시작해도 일일 할당량을 새로 부여하지 않는다.
     return urgent or not stamp or (utc(now)-utc(stamp)).total_seconds() >= policy.sample_seconds
 
 
@@ -112,7 +112,7 @@ def store(repo, policy, table, row, stream, now, *, urgent=False):
 
 def archive_selection(engine, frame, now):
     policy = engine.auxiliary_storage
-    # An order references this exact ID. Never sample or quota-limit its audit.
+    # 주문이 정확히 이 ID를 참조하므로 해당 감사 기록을 표본 추출하거나 할당량으로 제한하지 않는다.
     if not policy.bounded or frame.get('approved_count',0)>0 or any(row.get('order_intent_id') for row in frame.get('rows',[])):
         engine.repo.record('pipeline_status',frame)
     elif due(engine.repo,policy,'selection',now):

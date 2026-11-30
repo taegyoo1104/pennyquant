@@ -1,4 +1,4 @@
-"""Informational ETF cards; no strategy, order, or network calls."""
+"""참고용 ETF 카드이며 전략·주문·네트워크 호출을 수행하지 않는다."""
 from datetime import datetime, timedelta, timezone
 from html import escape
 from decimal import Decimal
@@ -8,6 +8,7 @@ from ..market.bars import session_bounds
 from ..models import utc
 from .home_cards import CARD_STYLE, _positive
 from .reference_panel import observed_price, stream_price_observation
+from .time_display import timestamp as display_timestamp
 
 BENCHMARKS = {'SPY':'S&P 500', 'QQQ':'나스닥 100', 'SOXX':'미국 반도체 ETF'}
 COLORS = {'up':'#f87171', 'down':'#60a5fa', 'flat':'#94a3b8'}
@@ -29,7 +30,7 @@ def benchmark_cards(view, now=None, *, symbols=None, stream=None, closing=None):
     cards = []
     selected = symbols if symbols is not None else (view or {}).get('active_symbols')
     if selected is None:
-        selected = ('SPY', 'QQQ')  # Older profiles did not collect SOXX.
+        selected = ('SPY', 'QQQ')  # 이전 프로필은 SOXX를 수집하지 않았다.
     for symbol, name in BENCHMARKS.items():
         if symbol not in selected:
             continue
@@ -76,7 +77,7 @@ def benchmark_cards(view, now=None, *, symbols=None, stream=None, closing=None):
             'price_status':'최근 수신' if fresh else '이전 가격' if price else '수신 대기',
             'price_fresh':fresh, 'tone':tone, 'reference':reference, 'reference_label':reference_label,
             'change':f'{change:+.2f}%' if change is not None else '전일 대비 확인 중',
-            'time_label':latest['event_at'].astimezone(KST).strftime('%m.%d %H:%M:%S KST') if price else '가격 수신을 기다려요.',
+            'time_label':display_timestamp(latest['event_at']) if price else '가격 수신을 기다려요.',
             'points':points, 'trend_status':'최근 1시간 · 1분봉 종가' if trend_fresh else '이전 분봉 기록' if points else '분봉 수집 중'})
         if stream and stream.get('enabled'):
             _stream_card(cards[-1],stream,now)
@@ -147,7 +148,7 @@ def _stream_card(card,stream,now):
     card.update(price=f'${price:,.2f}' if price else '—',price_kind=kind,price_status=status,price_fresh=fresh,
         change=f'{change:+.2f}%' if change is not None else '전일 대비 확인 중',
         tone='up' if change is not None and change>0 else 'down' if change is not None and change<0 else 'flat',
-        time_label=event.astimezone(KST).strftime('%m.%d %H:%M:%S KST') if event else '체결가 수신을 기다려요.',
+        time_label=display_timestamp(event) if event else '체결가 수신을 기다려요.',
         points=[(datetime.fromtimestamp(r[0]/1000,timezone.utc),Decimal(r[1])) for r in points],
         segments=[r[2] for r in points],chart_kind='trade',sample_seconds=60,
         trend_status='정규장 개장부터 · 1분 간격 체결가' if points else '실시간 체결가 수신 대기')
@@ -165,8 +166,8 @@ def _chart(points, reference, symbol, *, segments=None, trade=False, empty_messa
     if price_only:
         reference = points[0][1]
     first, last = points[0][0], points[-1][0]
-    # Show movement within the received window, even after a large opening gap.
-    # Yesterday's close determines color, but must not flatten the price range.
+    # 시가에 큰 갭이 발생한 뒤에도 수신 구간 내 움직임을 보여 준다.
+    # 전일 종가는 색상만 결정하며 가격 범위가 평평해지게 해서는 안 된다.
     low, high = min(v for _,v in points), max(v for _,v in points)
     middle = (low+high)/2
     span = max(high-low, middle*Decimal('0.0001'))
@@ -256,7 +257,7 @@ def benchmark_cards_html(cards):
             '<div class="sq-benchmark-change" style="color:'+color+'">'+e('change')+'<small>'+e('reference_label')+'</small></div>'+
             _chart(card['points'],card.get('reference'),card['symbol'],segments=card.get('segments'),trade=card.get('chart_kind') in {'trade','session_trade'},empty_message=card.get('empty_message'),session_chart=card.get('chart_kind')=='session_trade',minute_samples=card.get('sample_seconds')==60)+'<div class="sq-benchmark-trend">'+e('trend_status')+'</div>'+
             '<div class="sq-focus-time">'+e('time_label')+'</div></article>')
-    # Separate raw HTML blocks so Markdown does not absorb the cards into CSS.
+    # Markdown이 카드를 CSS에 포함하지 않도록 원시 HTML 블록을 분리한다.
     return CARD_STYLE+'\n\n'+style+'\n\n<div class="sq-benchmark-grid">'+''.join(elements)+'</div>'
 
 
@@ -278,7 +279,7 @@ def render_benchmarks(view, context, *, now=None, stream=None, closing=None):
 
 
 def render_live_benchmarks(path, *, refresh=True):
-    """Independent, small DB read; a chart tick does not rerun controls/news."""
+    """독립적인 소규모 DB 조회이며 차트 갱신으로 제어나 뉴스를 다시 실행하지 않는다."""
     import streamlit as st
     from .shared_read import read_page
     @st.fragment(run_every=2 if refresh else None)

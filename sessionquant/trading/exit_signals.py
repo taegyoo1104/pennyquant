@@ -1,4 +1,4 @@
-"""Closed-bar position protection, independent of entry scanner eligibility."""
+"""진입 스캐너 적격성과 독립적인 확정 봉 기준 포지션 보호."""
 from __future__ import annotations
 
 from datetime import datetime, time

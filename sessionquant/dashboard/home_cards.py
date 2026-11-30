@@ -1,5 +1,5 @@
-"""Display-only focus cards: current observations and closed-bar strategy stages."""
-from datetime import datetime, timedelta, timezone
+"""현재 관측값과 완료된 봉의 전략 단계를 보여 주는 표시 전용 집중 카드이다."""
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from html import escape
 from zoneinfo import ZoneInfo
@@ -8,10 +8,12 @@ from ..models import utc
 from .watchlist_panel import current_status, focus_is_monitored
 from .instrument_names import korean_name
 from .performance_display import two_decimals
+from .assessment_status import assessment_freshness, assessment_records
+from .time_display import timestamp
 
 
 STAGES = {
-    'DATA_WAIT': ('자료 준비', '판단할 분봉을 모으고 있어요.', ('wait', 'pending', 'pending')),
+    'DATA_WAIT': ('분봉 준비 중', '최근 평가에서 전략을 판단할 분봉이 부족했어요.', ('wait', 'pending', 'pending')),
     'TREND_MISSING': ('상승 대기', '상승 흐름이 확인되면 조정을 살펴봐요.', ('wait', 'pending', 'pending')),
     'TREND': ('조정 대기', '상승 흐름 확인. 조정을 기다려요.', ('done', 'wait', 'pending')),
     'CORRECTION': ('반등 대기', '조정 중이에요. 반등을 기다려요.', ('done', 'done', 'wait')),
@@ -30,7 +32,7 @@ def _positive(value):
 
 
 def _day_change(row, price, at, now):
-    """Use the displayed price, never a percent from a different observation."""
+    """표시된 가격을 사용하며 다른 관측값의 백분율을 사용하지 않는다."""
     unknown = {'change':'—', 'change_tone':'flat', 'change_help':'전일 기준가 미확인'}
     base = row.get('day_price_base')
     if not isinstance(base, dict) or base.get('source') != 'toss:MARKET_TRADING_AMOUNT:1d':
@@ -39,7 +41,7 @@ def _day_change(row, price, at, now):
         previous = _positive(base.get('previous_close'))
         stamp, known = utc(base.get('as_of_at')), utc(base.get('known_at'))
         ny = ZoneInfo('America/New_York')
-        # A prior US day's base cannot be reused with today's websocket quote.
+        # 이전 미국 거래일의 기준값을 오늘의 웹소켓 호가와 함께 재사용할 수 없다.
         if (previous is None or not stamp <= known <= now
                 or not stamp.astimezone(ny).date() == at.astimezone(ny).date() == now.astimezone(ny).date()):
             return unknown
@@ -71,20 +73,19 @@ def _observed_price(row, quote, published_at, now, max_age):
     at,price,kind,limit=max(choices,key=lambda value:value[0])
     age=(now-at).total_seconds()
     fresh=0<=age<=limit
-    stamp=at.astimezone(ZoneInfo('Asia/Seoul')).strftime('%m.%d %H:%M:%S')
     return {'price':f'${price:,.2f}','price_kind':kind,'price_status':'최근 수신' if fresh else '이전 가격',
-            'price_fresh':fresh,'time_label':stamp+' KST',**_day_change(row,price,at,now)}
+            'price_fresh':fresh,'time_label':timestamp(at),**_day_change(row,price,at,now)}
 
 
 def focus_cards(state, assessments=None, *, quotes=None, now=None):
-    """Read saved snapshots only. Stage progress never means order permission."""
+    """저장된 스냅숏만 읽는다. 단계 진행은 주문 허가를 의미하지 않는다."""
     now=utc(now or datetime.now(timezone.utc));state=state or {}
     status,current=current_status(state,now)
     limit=state.get('data_max_age_seconds',120)
     if isinstance(limit,bool) or not isinstance(limit,(int,float)) or not 0<limit<=120:limit=120
     try:current=bool(current and 0<=(now-utc(state['updated_at'])).total_seconds()<=limit)
     except (ValueError,TypeError,KeyError,AttributeError):current=False
-    records={r.get('symbol'):r for r in (assessments or {}).get('rows',[]) if isinstance(r,dict)}
+    records=assessment_records(assessments)
     result=[];seen=set();preopen=None
     for row in state.get('items',[]):
         if not isinstance(row,dict) or row.get('focused') is not True:continue
@@ -95,28 +96,16 @@ def focus_cards(state, assessments=None, *, quotes=None, now=None):
         saved=records.get(symbol,{})
         progress=saved.get('progress') or {}
         if not isinstance(progress,dict):progress={}
-        fresh=False
-        evaluation_recent=False
-        try:
-            evaluated=utc(saved['evaluated_at'])
-            evaluation_recent=0 <= (now-evaluated).total_seconds() <= limit
-            five,fifteen=utc(progress['five_at']),utc(progress['fifteen_at'])
-            boundary=now.replace(second=0,microsecond=0)
-            fresh=bool(monitored and not row.get('focus_refresh_pending')
-                and fifteen<=five<=evaluated<=now and (now-evaluated).total_seconds()<=limit
-                and five==boundary-timedelta(minutes=now.minute%5)
-                and fifteen==boundary-timedelta(minutes=now.minute%15))
-        except (KeyError,TypeError,ValueError,AttributeError):pass
-        if type(saved.get('bar_conflicts')) is int and saved['bar_conflicts'] > 0 and evaluation_recent:
-            fresh=False
+        assessment=assessment_freshness(saved,now=now,max_age=limit)
+        fresh=bool(monitored and not row.get('focus_refresh_pending') and assessment['current'])
         stage=progress.get('stage') if fresh and isinstance(progress.get('stage'),str) else None
-        title,explanation,steps=STAGES.get(stage,('판단 대기','새 분석 자료를 기다려요.',('pending',)*3))
+        title,explanation,steps=STAGES.get(stage,(assessment['title'],assessment['explanation'],('pending',)*3))
         if not monitored:
             title,explanation='목록 갱신 대기','마지막 집중 기록이에요. 현재 목록을 확인 중이에요.'
         elif row.get('focus_refresh_pending'):
             title,explanation='자료 갱신 대기','집중 감시는 유지하며 새 자료를 기다려요.'
-        elif type(saved.get('bar_conflicts')) is int and saved['bar_conflicts'] > 0 and evaluation_recent:
-            title,explanation='분봉 값 충돌','같은 분봉의 값이 달라 재확인 중이에요. 확인 전 매수는 보류해요.'
+        elif assessment['code']=='BAR_CONFLICT':
+            title,explanation=assessment['title'],assessment['explanation']
         elif not fresh:
             if preopen is None:
                 from ..session_window import schedule_times
@@ -126,6 +115,8 @@ def focus_cards(state, assessments=None, *, quotes=None, now=None):
                 except (KeyError,ValueError,TypeError,AttributeError):preopen=False
             if preopen:
                 title,explanation='개장 대기','정규장 분봉이 쌓이면 전략을 확인해요.'
+        elif stage not in STAGES:
+            title,explanation='전략 단계 미확인','최근 평가에서 전략 단계 정보를 확인할 수 없어요.'
         elif fresh and progress.get('entry_history_ready') is not True:
             explanation='흐름은 관찰 중이에요. 진입에 필요한 분봉은 준비 중이에요.'
         elif fresh and saved.get('order_status') in {'BLOCKED','ALLOCATION_REJECTED'}:
@@ -138,6 +129,7 @@ def focus_cards(state, assessments=None, *, quotes=None, now=None):
         price=_observed_price(row,(quotes or {}).get(symbol) or {},state.get('updated_at'),now,limit)
         result.append({'symbol':symbol,'name':korean_name(symbol,row),**price,'monitored':monitored,'stage_fresh':fresh,
             'stage':stage,'title':title,'explanation':explanation,
+            'assessment_code':assessment['code'],'evaluation_label':assessment['evaluation_label'],
             'steps':[{'label':label,'state':value} for label,value in zip(('상승','조정','반등'),steps)]})
         if len(result)>=10:break
     return result
@@ -167,6 +159,7 @@ CARD_STYLE='''<style>
 .sq-focus-steps li.warn{border-color:var(--sq-wait,#edc578);color:var(--sq-wait,#edc578)}
 .sq-focus-card p.sq-focus-title{font-size:.91rem;font-weight:650;margin:0 0 5px}
 .sq-focus-card p.sq-focus-explanation{font-size:.82rem;line-height:1.55;color:var(--sq-muted,#a7b8ca);margin:0;min-height:2.4em;word-break:keep-all;overflow-wrap:anywhere}
+.sq-focus-evaluation{font-size:.73rem;line-height:1.5;color:var(--sq-muted,#a7b8ca);margin-top:9px;overflow-wrap:anywhere}
 .sq-focus-empty{border:1px dashed var(--sq-card-border,#29374a);border-radius:18px;padding:26px;color:var(--sq-muted,#a7b8ca)}
 @media(max-width:540px){.sq-focus-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.sq-focus-card{padding:14px}.sq-focus-price{font-size:1.5rem}.sq-focus-symbol{font-size:.95rem}.sq-focus-badge{padding:3px 6px;font-size:.65rem}.sq-focus-steps{gap:4px}.sq-focus-time{font-size:.65rem}}
 @media(max-width:540px){.sq-focus-price-line{gap:6px}.sq-focus-price-line .sq-focus-price{font-size:1.25rem}.sq-focus-change{font-size:.75rem}}
@@ -175,7 +168,7 @@ CARD_STYLE='''<style>
 
 
 def focus_cards_html(cards):
-    """Escape every supplied string; CSS classes are selected from fixed tokens."""
+    """제공된 모든 문자열을 이스케이프 처리하며 CSS 클래스는 고정된 토큰에서 선택한다."""
     if not cards:return CARD_STYLE+'<div class="sq-focus-empty">집중 종목을 선정하고 있어요. 자료가 준비되면 여기에 표시해요.</div>'
     elements=[]
     for card in cards[:10]:
@@ -185,7 +178,8 @@ def focus_cards_html(cards):
         steps=''.join('<li class="'+(s['state'] if s.get('state') in {'done','wait','pending','warn'} else 'pending')+'">'+escape(str(s.get('label','')),quote=True)+'</li>' for s in card.get('steps',[]))
         name='<div class="sq-focus-name">'+e('name')+'</div>' if card.get('name') else ''
         price='<div class="sq-focus-price-line '+tone+'"><div class="sq-focus-price">'+e('price')+'</div><div class="sq-focus-change" title="'+e('change_help')+'">'+e('change')+'<small>전일 대비</small></div></div>'
-        elements.append('<article class="sq-focus-card"><div class="sq-focus-top"><div class="sq-focus-identity"><div class="sq-focus-symbol">'+e('symbol')+'</div>'+name+'</div><span class="sq-focus-badge'+badge+'">'+e('price_status')+'</span></div>'+price+'<div class="sq-focus-kind">'+e('price_kind')+' · USD</div><div class="sq-focus-time">'+e('time_label')+'</div><ol class="sq-focus-steps" aria-label="현재 전략 단계">'+steps+'</ol><p class="sq-focus-title">'+e('title')+'</p><p class="sq-focus-explanation">'+e('explanation')+'</p></article>')
+        evaluation='<div class="sq-focus-evaluation">'+e('evaluation_label')+'</div>' if card.get('evaluation_label') else ''
+        elements.append('<article class="sq-focus-card"><div class="sq-focus-top"><div class="sq-focus-identity"><div class="sq-focus-symbol">'+e('symbol')+'</div>'+name+'</div><span class="sq-focus-badge'+badge+'">'+e('price_status')+'</span></div>'+price+'<div class="sq-focus-kind">'+e('price_kind')+' · USD</div><div class="sq-focus-time">'+e('time_label')+'</div><ol class="sq-focus-steps" aria-label="현재 전략 단계">'+steps+'</ol><p class="sq-focus-title">'+e('title')+'</p><p class="sq-focus-explanation">'+e('explanation')+'</p>'+evaluation+'</article>')
     return CARD_STYLE+'<div class="sq-focus-grid">'+''.join(elements)+'</div>'
 
 

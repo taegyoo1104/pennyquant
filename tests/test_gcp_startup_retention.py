@@ -1,4 +1,4 @@
-"""Host startup/update ordering and real handoff/lock boundaries without Docker."""
+"""Docker 없이 호스트 시작/업데이트 순서와 실제 인계/잠금 경계를 검증한다."""
 
 import json
 import os
@@ -50,16 +50,20 @@ def lifecycle(tmp_path):
                 .replace('/run/sessionquant-startup-prepared.json', str(tmp_path/'startup-prepared.json'))
                 .replace('/var/tmp/sessionquant-update.', str(tmp_path/'stage.')))
 
-    for name in ('start.sh', 'stop.sh', 'inspect.sh', 'update_preopen.sh', 'startup_handoff.py'):
+    for name in ('start.sh', 'stop.sh', 'inspect.sh', 'update_preopen.sh', 'startup_handoff.py', 'auto_operating.py'):
         body = confined((DEPLOY/name).read_text())
         if name == 'update_preopen.sh':
             body = body.replace('$EUID == 0', '1 == 1')
             host_check = next(line for line in body.splitlines() if '/sys/class/dmi' in line)
             body = body.replace(host_check, ': # disposable host fixture')
         if name == 'startup_handoff.py':
-            # Preserve all identity/lock checks while allowing non-root test users.
+            # root가 아닌 테스트 사용자를 허용하면서 모든 식별 정보와 잠금 검사를 유지한다.
             body = body.replace('os.geteuid() != 0', 'False')
             body = body.replace('info.st_uid != 0', 'info.st_uid != os.geteuid()')
+        if name == 'auto_operating.py':
+            # 호스트 검사만 테스트 환경에 맞추고 실제 원자적 시도·완료 기록은 검증한다.
+            body = body.replace('os.geteuid() != 0', 'False').replace(
+                "os.uname().nodename.split('.')[0] != 'sessionquant-paper'", 'False')
         (deploy/name).write_text(body)
     install_lifecycle_lock(root, tmp_path/'lifecycle.lock')
     (deploy/'sessionquant.service').write_text('[Service]\nType=oneshot\n')
@@ -178,9 +182,11 @@ def test_start_prepares_database_and_retention_before_calendar_timers_and_runtim
     assert prepare < lines.index('capacity') < lines.index('calendar') < timers[0] < timers[1] < lines.index(app[0])
     assert lines.count('storage') == 2 and len(retention_calls(lines)) == 1
     assert 'backup' not in lines
+    marker = json.loads((lifecycle[2]/'auto-operating/session.json').read_text())
+    assert marker['status'] == 'STARTED'
 
 
-@pytest.mark.parametrize('failure,delay,expected', [('', '0', 0), ('calendar', '3600', 1)])
+@pytest.mark.parametrize('failure,delay,expected', [('', '0', 0), ('', '899', 0), ('calendar', '3600', 1)])
 def test_calendar_is_recomputed_after_maintenance_and_close_opens_only_inspection(lifecycle, failure, delay, expected):
     seal = lifecycle[1]/'nightly-seal.json'
     seal.write_text('{}')
@@ -191,6 +197,7 @@ def test_calendar_is_recomputed_after_maintenance_and_close_opens_only_inspectio
     assert not runtime_calls(lines) and not any(line.startswith('timer ') for line in lines)
     assert sum('compose.inspection.yaml up' in line for line in lines) == 1
     assert seal.exists() and 'checkpoint-writable' not in lines
+    assert json.loads((lifecycle[2]/'auto-operating/session.json').read_text())['status'] == 'ATTEMPTING'
 
 
 @pytest.mark.parametrize('running', ['engine', 'query-failed'])
@@ -218,6 +225,8 @@ def test_failed_startup_maintenance_never_arms_or_starts_runtime(lifecycle):
     assert retention_calls(lines) == ['startup-retention []']
     assert not runtime_calls(lines) and 'calendar' not in lines
     assert not any(line.startswith('timer ') for line in lines)
+    # 수동 시작 실패도 자동 전환에서 같은 날 다시 백업하지 않게 기록한다.
+    assert json.loads((lifecycle[2]/'auto-operating/session.json').read_text())['status'] == 'ATTEMPTING'
 
 
 def test_stale_handoff_does_not_skip_standalone_startup_maintenance(lifecycle):
@@ -281,8 +290,8 @@ def test_start_maintenance_excludes_concurrent_lifecycle_writers(lifecycle, cont
             assert rejected.returncode != 0
             assert '다른 시작·업데이트·마감 작업이 진행 중입니다.' in rejected.stderr
             during = calls.read_text().splitlines()[len(before):]
-            # Update may fetch/stage its reviewed code before taking the common
-            # lock, but none of these entry points may touch Docker or the DB.
+            # 업데이트는 공통 잠금을 획득하기 전에 검토된 코드를 가져와 준비할 수 있지만,
+            # 이 진입점들은 어느 것도 Docker나 DB에 접근해서는 안 된다.
             assert all(line.startswith(('git ', 'systemctl is-active --quiet ')) for line in during)
         finally:
             Path(env['RELEASE']).touch()

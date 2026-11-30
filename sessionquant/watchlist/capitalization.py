@@ -23,7 +23,7 @@ EXCLUDABLE_CAP_ISSUES = {'market_cap_missing', 'market_cap_value_missing'}
 
 
 def cap_selection_metadata(issues, items, missing_cap_policy):
-    """A usable known-cap subset is distinct from a verified full-universe ranking."""
+    """알려진 시총으로 구성된 사용 가능 부분집합과 검증된 전체 유니버스 순위는 구분한다."""
     if missing_cap_policy not in {'block','exclude'}:
         raise ValueError('시총 누락 정책은 block 또는 exclude여야 합니다.')
     excluded = sorted({r['ticker'] for r in issues if r['code'] in EXCLUDABLE_CAP_ISSUES}) if missing_cap_policy=='exclude' else []
@@ -223,11 +223,11 @@ class WatchlistStore:
 
     @contextmanager
     def read_scope(self):
-        """Reuse immutable cap inputs for one synchronous decision, never across awaits.
+        """하나의 동기 결정에서만 불변 시총 입력을 재사용하며 await를 넘어서 공유하지 않는다.
 
-        Expiry and universe membership are still checked at every requested time.
-        The next scope reads the DB again, including changes made by other processes.
-        This deliberately does not cache trading controls or any other repository data.
+        요청된 시점마다 만료 여부와 유니버스 포함 여부를 계속 확인한다.
+        다음 범위에서는 다른 프로세스의 변경사항을 포함해 DB를 다시 읽는다.
+        매매 제어나 다른 저장소 데이터는 의도적으로 캐시하지 않는다.
         """
         if self._reads.get() is not None:
             yield

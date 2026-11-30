@@ -49,8 +49,8 @@ def test_mysql_loader_does_not_require_local_file_and_sanitizes_errors(tmp_path,
     called = []
     monkeypatch.setattr(config, "database_backend", lambda: "mysql")
 
-    def broken_repository(path, *, initialize=True):
-        assert initialize is False
+    def broken_repository(path, *, initialize=True, dashboard=False):
+        assert initialize is False and dashboard is True
         called.append(path)
         raise RuntimeError("password=PRIVATE_TEST_SECRET host=some-private-server")
 
@@ -70,9 +70,11 @@ def test_loader_bounds_every_journal_and_closes(tmp_path, monkeypatch):
     calls = []
 
     class FakeRepository:
-        def __init__(self, path, *, initialize=True):
-            assert initialize is False
+        def __init__(self, path, *, initialize=True, dashboard=False):
+            assert initialize is False and dashboard is True
         def load_state(self):
+            raise AssertionError('화면은 전체 복구 장부를 읽지 않습니다.')
+        def load_dashboard_state(self):
             return {"account": {"equity": "100"}}
         def get_control(self, name, default=None):
             return {"sessionquant_context":{"environment":"PAPER_LOCAL"}}.get(name,default)
@@ -247,7 +249,7 @@ def test_holding_return_uses_remaining_cost_including_buy_fee():
     data.tables['quote_snapshots'][0]['bid'] = '210'
     row = build_view(data, now)['positions'][0]
     assert row['평가 손익'] == '$0.98' and row['평가 수익률'] == '+4.90%'
-    # Expired prices and invalid/zero acquisition costs cannot invent a return.
+    # 만료된 가격과 유효하지 않거나 0인 취득 원가로 수익률을 만들어 내면 안 된다.
     data.tables['quote_snapshots'][0]['timestamp'] = '2026-11-19T15:58:00Z'
     assert build_view(data, now)['positions'][0]['평가 수익률'] == '—'
     data.tables['quote_snapshots'][0]['timestamp'] = now.isoformat()

@@ -140,7 +140,7 @@ class TossSessionSource:
         return batch
 
     def restore_seen(self, bars):
-        """Restore original observations, including revision confirmation receipts."""
+        """수정 확인 수신 시각을 포함한 원래 관측을 복원한다."""
         from .candle_revisions import grouped_minutes
         for symbol, values in bars.items():
             self._bar_evidence[symbol] = grouped_minutes(values[-20000:])
@@ -287,8 +287,8 @@ class TossSessionSource:
             for symbol in symbols:
                 evidence = eligibility(symbol)
                 if self.quote_feed is not None:
-                    # Stream delivery is independent of candle HTTP work. Only risk
-                    # symbols without fresh stream data spend REST orderbook calls.
+                    # 스트림 전달은 봉 조회 HTTP 작업과 독립적이다. 신선한 스트림 자료가 없는
+                    # 위험 관리 종목에만 REST 호가장 호출을 사용한다.
                     if symbol not in self.benchmark_symbols:
                         batch.eligibility.append(evidence)
                     if optional:
@@ -318,8 +318,8 @@ class TossSessionSource:
                 began = monotonic()
                 self.on_priority_batch(batch)
                 if not priority:
-                    # Preserve only the unused request window across synchronous
-                    # engine/DB work. Do not reset HTTP time, call budgets or backoff.
+                    # 동기식 엔진/DB 작업을 거칠 때에는 사용하지 않은 요청 시간 구간만
+                    # 보존한다. HTTP 시간, 호출 예산이나 재시도 대기 시간을 초기화하지 않는다.
                     elapsed = monotonic()-began
                     optional_deadline += elapsed
                     state['candidate_delivery_seconds'] = round(
@@ -336,8 +336,8 @@ class TossSessionSource:
             if self.history_store is not None and bars and not cached:
                 began = monotonic()
                 self.history_store.ingest(bars)
-                # As with engine delivery, preserve only the unused HTTP window
-                # across synchronous local persistence; retries/HTTP time stay spent.
+                # 엔진 전달과 마찬가지로 동기식 로컬 저장 작업을 거칠 때에는 사용하지 않은
+                # HTTP 시간 구간만 보존한다. 이미 쓴 재시도 횟수와 HTTP 시간은 복구하지 않는다.
                 elapsed = monotonic()-began
                 optional_deadline += elapsed
                 state['history_persistence_seconds'] = round(
@@ -349,8 +349,8 @@ class TossSessionSource:
 
         def candle_due(symbol):
             last = state.get('last_bars_fetch',{}).get(symbol)
-            # One success per minute boundary, not 60 seconds after receipt.
-            # A late response in the previous minute must not defer the next bar.
+            # 수신 후 60초가 아니라 분 경계마다 한 번 성공하도록 한다.
+            # 이전 분에 늦게 도착한 응답 때문에 다음 봉 조회가 미뤄져서는 안 된다.
             minute = utc(self.clock()).replace(second=0,microsecond=0)
             if not last or utc(last).replace(second=0,microsecond=0) < minute:
                 return True
@@ -391,8 +391,8 @@ class TossSessionSource:
                 refresh.update(status='AWAITING_PUBLICATION' if waiting else 'RECEIVED' if latest else 'NO_CLOSED_BAR',
                     latest_closed_at=latest.isoformat() if latest else None,
                     received_at=known.isoformat())
-            # HTTP or persistence may finish after the next minute starts.
-            # Only the request's starting minute has been refreshed.
+            # HTTP 요청이나 저장 작업은 다음 분이 시작된 뒤에 끝날 수 있다.
+            # 갱신된 것은 요청을 시작한 분뿐이다.
             last[symbol] = stamp.isoformat()
             progress = state.setdefault('history_progress',{}).setdefault(symbol,{})
             if not progress.get('started') or (progress.get('status') == 'WAITING_DATA' and cursor):
@@ -426,8 +426,8 @@ class TossSessionSource:
             await deliver()
             bounds = session_bounds(utc(self.clock()))
             if bounds and utc(self.clock()) >= bounds[1]:
-                # Risk quotes/exits run first. Closing display calls share the
-                # existing optional deadline, retry/backoff and HTTP budget.
+                # 위험 호가 전달과 청산을 먼저 실행한다. 종가 표시 호출은 기존의 선택 작업용
+                # 마감 시각, 재시도/대기 정책과 HTTP 예산을 공유한다.
                 if self.close_display is not None:
                     async def close_read(symbol):
                         before = budget.used
@@ -472,15 +472,15 @@ class TossSessionSource:
                 if not self.warmup.control.get('data_ready'):
                     batch.observed_at = utc(self.clock())
                     return batch
-            # Risk delivery and startup work may include slow synchronous DB writes.
-            # Give ready candidates one bounded window of their own, without resetting
-            # the shared request/retry count or bypassing provider Retry-After.
+            # 위험 자료 전달과 시작 작업에는 느린 동기식 DB 쓰기가 포함될 수 있다.
+            # 공유 요청/재시도 횟수를 초기화하거나 공급자의 Retry-After를 우회하지 않고
+            # 준비된 후보에 별도의 제한된 시간 구간을 한 번 제공한다.
             focus_started = monotonic()
             state['pre_focus_phase_seconds'] = round(focus_started-started,3)
             optional_deadline = focus_started + self.max_cycle_seconds
-            # Calls reserved by count do not reserve wall-clock time. Keep the
-            # final part of this SAME window for actionable candidate quotes,
-            # even when prices/rankings/candles time out. No extra retry budget.
+            # 호출 횟수를 예약해도 실제 경과 시간은 예약되지 않는다. 가격/순위/봉 조회에서
+            # 시간이 초과되더라도 이 동일한 시간 구간의 마지막 부분은 매매 가능한 후보의
+            # 호가 조회를 위해 남긴다. 추가 재시도 예산은 부여하지 않는다.
             quote_seconds = 0. if self.quote_feed is not None else min(5., self.max_cycle_seconds / 2)
             state['candidate_quote_reserved_seconds'] = quote_seconds
             pool = manager.light_symbols(utc(self.clock()))
@@ -508,15 +508,15 @@ class TossSessionSource:
                         state['rankings'] = {}
                         batch.errors.append({'source':'toss_rankings','symbol':'*','error_type':'DataQualityError','message':'거래대금 랭킹 검증 실패'})
             focus = manager.focus(utc(self.clock()))
-            # Background candle collection is not a candidate quote/decision visit.
-            # Its scheduler.mark() must not postpone a still-unanalysed candidate.
+            # 백그라운드 봉 수집은 후보 호가 조회나 판단을 위한 방문이 아니다.
+            # 해당 scheduler.mark()가 아직 분석하지 않은 후보의 처리를 미뤄서는 안 된다.
             candidate_attempts = state.setdefault('last_candidate_stream_visit' if self.quote_feed is not None
                                                   else 'last_candidate_quote_attempt',{})
             def candidate_order(symbol):
                 if self.quote_feed is not None:
-                    # Stream visits occur even after the HTTP deadline is spent.
-                    # Rotate by real candle attempts, so later names cannot lose
-                    # every turn when the preceding turn crossed a minute boundary.
+                    # HTTP 마감 시각이 지나도 스트림 방문은 수행한다.
+                    # 실제 봉 조회 시도를 기준으로 순환하므로 앞선 처리 도중 분 경계를 넘었다는
+                    # 이유로 뒤의 종목이 매번 차례를 놓치는 일이 없게 한다.
                     attempted = state.get('last_candle_attempt',{}).get(symbol,
                         state.get('last_bars_fetch',{}).get(symbol,''))
                     return (not candle_due(symbol), attempted, candidate_attempts.get(symbol,''), symbol)
@@ -524,16 +524,16 @@ class TossSessionSource:
             chosen = sorted([s for s in focus if s not in priority],
                             key=candidate_order)[:self.candidates_per_cycle]
             await metadata(chosen,optional=True,reserved_seconds=quote_seconds)
-            # Fetch/persist the candidate's bars before taking its actionable quote.
-            # A quote delivered first evaluated the previous bar set, and could
-            # already be stale by the later candle/background delivery. Keep the
-            # original risk-quote delivery above, and reserve candidate quote calls.
+            # 실제 판단에 쓸 후보 호가를 가져오기 전에 해당 후보의 봉을 조회하고 저장한다.
+            # 호가를 먼저 전달하면 이전 봉 집합으로 평가하게 되며 이후의 봉/백그라운드
+            # 자료 전달 시점에는 이미 오래된 호가일 수 있다. 위의 원래 위험 호가 전달은
+            # 유지하며 후보 호가 조회용 호출을 확보한다.
             for symbol in chosen:
                 await candles(symbol,optional=True,reserved=0 if self.quote_feed is not None else len(chosen),reserved_seconds=quote_seconds)
             if chosen:
-                # Startup/DB work may have aged the initial regime quotes. Refresh
-                # near-expiry observations under the SAME retry/deadline budget;
-                # neither timestamps nor the engine's 30-second gate are changed.
+                # 시작/DB 작업 중에 최초 시장 국면용 호가가 오래되었을 수 있다. 동일한 재시도/
+                # 마감 예산 안에서 만료가 임박한 관측을 갱신한다. 타임스탬프와 엔진의
+                # 30초 제한은 모두 변경하지 않는다.
                 current = utc(self.clock())
                 refresh_age = 30-min(15,len(chosen)+3)
                 references = [s for s in self.benchmark_symbols if s not in latest_quotes or
@@ -544,17 +544,17 @@ class TossSessionSource:
                         break
                     await quotes([symbol],optional=True,reserved=len(chosen),reserved_seconds=quote_seconds)
             await quotes(chosen,optional=True)
-            # Do not put the whole background watchlist between a fresh quote and
-            # its decision. Those updates get their own batched delivery below.
+            # 신선한 호가와 그 판단 사이에 전체 백그라운드 감시 목록을 넣지 않는다.
+            # 해당 갱신은 아래에서 별도의 묶음으로 전달한다.
             await deliver(priority=False)
             if self.history_store is not None:
-                # Never let optional reference work consume every watchlist slot.
-                # Recent focus fetches must not occupy the limited background slots.
+                # 선택적인 참조 자료 작업이 감시 목록의 모든 처리 자리를 차지하지 않도록 한다.
+                # 최근 집중 대상 조회가 제한된 백그라운드 처리 자리를 차지해서는 안 된다.
                 attempts = state.setdefault('last_candle_attempt',{})
                 remaining_symbols = [s for s in pool if s not in priority and s not in chosen and candle_due(s)]
                 remaining_symbols.sort(key=lambda s:(attempts.get(s,state.get('last_bars_fetch',{}).get(s,'')),s))
-                # Leave one bounded reference opportunity; never expand the cycle
-                # budget or starve reference collection with a full due queue.
+                # 제한된 참조 자료 처리 기회를 한 번 남긴다. 주기 예산을 늘리거나 처리 기한이
+                # 된 대기열이 가득 찼다는 이유로 참조 자료 수집을 계속 밀어내지 않는다.
                 reference_reserve = int(self.reference_monitor is not None)
                 if reference_reserve:
                     optional_deadline -= 2
@@ -569,7 +569,7 @@ class TossSessionSource:
                 finally:
                     if reference_reserve:
                         optional_deadline += 2
-            # One engine transaction for background candle updates.
+            # 백그라운드 봉 갱신을 하나의 엔진 트랜잭션으로 처리한다.
             await deliver(priority=False)
             state['focus_phase_seconds'] = round(monotonic()-focus_started,3)
             if self.reference_monitor is not None:
@@ -588,7 +588,7 @@ class TossSessionSource:
                         last_error = batch.errors[-1] if len(batch.errors)>before_errors else {}
                         error = 'http_'+str(last_error['http_status']) if last_error.get('http_status') else last_error.get('error_type','budget_or_backoff_or_deadline')
                     return {'data':value,'error':error,'received_at':utc(self.clock()).isoformat()}
-                # References use remaining capacity after candidate/watchlist data.
+                # 참조 자료는 후보/감시 목록 자료 처리 후 남은 용량을 사용한다.
                 allowance = max(0,budget.limit-budget.used-self.history_pages_per_cycle)
                 await self.reference_monitor.poll(reference_read,limit=allowance)
             history = state.setdefault('history_progress',{})
@@ -599,10 +599,10 @@ class TossSessionSource:
             if self.current_session_only and not bounds:
                 order=[]
             if bounds:
-                # SPY/QQQ regime/VWAP needs this session, not the stock RVOL's
-                # twenty prior sessions. Stop once paging has crossed the open;
-                # this records the search bound, NOT verified minute coverage.
-                # candles() rearms a current-session gap after a late restart.
+                # SPY/QQQ의 시장 국면/VWAP에는 주식 RVOL용 이전 20거래일이 아니라
+                # 현재 거래 세션이 필요하다. 페이지 조회가 개장 시점을 넘어가면 중단한다.
+                # 이는 검색 범위를 기록할 뿐 검증된 분봉 확보율을 기록하는 것은 아니다.
+                # candles()는 늦은 재시작 후 현재 거래 세션의 공백을 다시 조회 대상으로 설정한다.
                 for symbol in order[:]:
                     if (self.current_session_only or symbol in {'SPY','QQQ'}) and utc(history[symbol]['cursor']) <= bounds[0]:
                         history[symbol].update(done=True,status='SESSION_WINDOW_REACHED')

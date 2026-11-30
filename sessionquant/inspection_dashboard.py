@@ -1,4 +1,4 @@
-"""Launch only the saved-record UI; no engine, broker, news or AI tasks."""
+"""저장 기록 화면만 실행한다. 엔진·브로커·뉴스·AI 작업은 실행하지 않는다."""
 import os
 from pathlib import Path
 import sys

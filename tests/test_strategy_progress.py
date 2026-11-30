@@ -24,7 +24,8 @@ def test_dashboard_invalidates_old_approved_stage_at_new_bar_boundary():
     original,now=data()
     p=progress(original)
     view={'status':'VALID','updated_at':now.isoformat(),'items':[{
-        'ticker':'AAPL','focused':True,'last_price':'100','last_price_at':now.isoformat()}]}
+        'ticker':'AAPL','focused':True,'last_price':'100','last_price_at':now.isoformat(),
+        'focus_monitor_until':(now+timedelta(minutes=20)).isoformat()}]}
     saved={'rows':[{'symbol':'AAPL','evaluated_at':now.isoformat(),'progress':p,
                    'order_status':'APPROVED','signal_present':True}]}
     first=focus_rows(view,now,assessments=saved)[0]
@@ -32,7 +33,7 @@ def test_dashboard_invalidates_old_approved_stage_at_new_bar_boundary():
     next_bar=now.replace(second=0)+timedelta(minutes=5)
     view['updated_at']=next_bar.isoformat()
     view['items'][0]['last_price_at']=next_bar.isoformat()
-    saved['rows'][0]['evaluated_at']=next_bar.isoformat()  # Even a fresh evaluation cannot renew old bars.
+    saved['rows'][0]['evaluated_at']=next_bar.isoformat()  # 새로 평가하더라도 오래된 봉을 최신으로 바꿀 수는 없다.
     second=focus_rows(view,next_bar,assessments=saved)[0]
     assert second['눌림목 단계']=='판단 자료 갱신 대기'
     assert '미확인' in second['주문 판단']
@@ -57,7 +58,7 @@ def test_engine_heartbeat_and_restore_preserve_original_display_evaluation(tmp_p
         assert before['rows'][0]['progress']['stage']=='REBOUND'
         engine.apply_batch([],now+timedelta(seconds=31))
         assert repo.get_control('sessionquant_context')['strategy_lab']==before
-        # The same provider used by scheduled focus reads received bars, not UI state.
+        # 예약된 집중 조회와 동일한 공급자가 UI 상태가 아닌 수신한 봉을 읽는다.
         policy=SimpleNamespace(pattern_provider=None)
         restarted=SessionEngine(repo,universe,strategy='pullback_simple',synthetic=True,restore=True,
             use_market_filter=False,watchlist_policy=policy,

@@ -45,7 +45,7 @@ def test_cards_show_side_amount_precision_reason_and_escape():
         {'symbol':'<script>x</script>', 'side':'buy', 'qty':'1', 'price':'20'}])
     assert '매도' in html and '매수' in html and '에이엠디' in html
     assert '$20.21' in html and '0.040426주' in html
-    assert '11.20 01:15:14 KST' in html and '손절 기준 가격 도달' in html
+    assert '11.20 01:15 KST' in html and '손절 기준 가격 도달' in html
     assert '<script>' not in html and '&lt;script&gt;' in html
 
 

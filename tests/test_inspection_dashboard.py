@@ -1,4 +1,4 @@
-"""Inspection has the ordinary UI but cannot queue trading or call providers."""
+"""점검 모드는 일반 UI를 제공하지만 매매를 대기열에 넣거나 공급자를 호출할 수 없다."""
 from datetime import datetime, timezone
 from contextlib import closing
 from pathlib import Path

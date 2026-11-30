@@ -8,8 +8,8 @@ from ..performance import timed
 
 
 def exact_jsonable(value):
-    # jsonable already traverses nested containers and preserves finite Decimals
-    # as strings. Rewalking every child repeats the conversion of whole subtrees.
+    # jsonable은 이미 중첩 컨테이너를 순회하고 유한한 Decimal을 문자열로 보존한다.
+    # 각 자식을 다시 순회하면 하위 트리 전체의 변환이 반복된다.
     return jsonable(value)
 
 

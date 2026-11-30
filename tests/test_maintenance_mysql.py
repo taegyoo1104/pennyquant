@@ -1,4 +1,4 @@
-"""Real MySQL lease, cutoff, receipt and interrupted-cleanup regressions."""
+"""실제 MySQL 임대 잠금, 기준 시각, 확인 기록, 중단된 정리 작업의 회귀를 검증한다."""
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json

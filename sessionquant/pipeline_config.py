@@ -1,8 +1,7 @@
-"""Configuration for the market-first, primary-news pipeline.
+"""시장 우선·1차 뉴스 파이프라인 설정.
 
-Relative paths are resolved against the configuration file, not the terminal's
-working directory. Credentials are deliberately absent from this schema.
-"""
+상대 경로는 터미널 작업 폴더가 아닌 설정 파일을 기준으로 해석한다.
+인증정보는 의도적으로 이 스키마에 포함하지 않는다."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields

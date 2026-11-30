@@ -1,4 +1,4 @@
-"""Off-hours calendar, ledger and host orchestration without cloud mutations."""
+"""클라우드 변경 없이 장외 시간 달력, 원장, 호스트 작업 조율을 검증한다."""
 from datetime import datetime
 import os
 import subprocess
@@ -140,7 +140,7 @@ else echo "$2"; fi
 if [[ "$*" == *is-enabled* ]]; then echo disabled; exit 1; fi
 ''')
     executable(bindir/'sync', 'echo sync >> "$CALLS"\n')
-    # The tool requires root on GCE; all system operations here use test doubles.
+    # 이 도구는 GCE에서 root가 필요하지만, 여기서는 모든 시스템 작업에 테스트 대역을 사용한다.
     script = tmp_path/'offline.sh'
     script.write_text((DEPLOY/'offline_inspection_boot.sh').read_text().replace('$EUID == 0', '1 == 1'))
     result = subprocess.run(['bash', str(script), str(root)], capture_output=True, text=True, timeout=10,
@@ -224,7 +224,7 @@ if [[ "$1" == is-enabled ]]; then echo disabled; fi
 ''')
     script = tmp_path/'update.sh'
     body = (DEPLOY/'update_preopen.sh').read_text()
-    # Constrain every production path to this disposable fixture.
+    # 모든 운영 경로를 이 일회용 픽스처 내부로 제한한다.
     body = body.replace('$EUID == 0', '1 == 1')
     host_check = next(line for line in body.splitlines() if '/sys/class/dmi' in line)
     body = body.replace(host_check, ': # GCE identity checked by the production wrapper')

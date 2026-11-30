@@ -41,7 +41,7 @@ def test_daily_records_keep_us_dates_and_cumulative_dollars_distinct_from_daily_
     points=daily_performance_points(rows,NOW)
     assert [p['거래일'] for p in points] == ['2026-11-19','2026-11-20']
     assert points[0]['총자산']==99.4648 and points[0]['총자산 표시']=='$99.46'
-    # Calculate before display truncation: 99.46/100 would incorrectly show -0.54%.
+    # 표시용 절삭 전에 계산한다. 99.46/100으로 계산하면 -0.54%로 잘못 표시된다.
     assert points[0]['일간 수익률']==pytest.approx(-0.5352)
     assert points[0]['수익률 표시']=='-0.53%'
     assert points[1]['수익률 표시']=='0.00%'
@@ -49,7 +49,7 @@ def test_daily_records_keep_us_dates_and_cumulative_dollars_distinct_from_daily_
     visible=daily_performance_rows(points)
     assert visible[0]['거래일 (미국)']=='2026-11-20'
     assert visible[0]['하루 시작 자산 ($)']=='$99.46'
-    assert visible[1]['마지막 기록 (KST)']=='2026-11-20 12:59:00'
+    assert visible[1]['마지막 기록 (KST)']=='2026-11-20 12:59'
     assert visible[1]['신규 매수 중지']=='아니요'
     assert rows==original
 

@@ -151,7 +151,7 @@ async def test_unknown_market_caps_never_fall_back_to_first100_alphabetically(tm
 
 
 async def test_slow_priority_delivery_and_reference_work_cannot_starve_focus_inputs(tmp_path, monkeypatch):
-    """A slow DB/engine callback must not erase every candidate request's deadline."""
+    """느린 DB·엔진 콜백 때문에 모든 후보 요청의 제한 시간이 사라지면 안 된다."""
     import sessionquant.market.source as source_module
     repo,universe,_,_,manager=context(tmp_path)
     elapsed=SimpleNamespace(seconds=0.0)
@@ -168,7 +168,7 @@ async def test_slow_priority_delivery_and_reference_work_cannot_starve_focus_inp
         delivered.extend(names)
         if 'T001' in names:
             order.append('risk_delivered')
-            elapsed.seconds+=16  # Slower than the old whole-cycle 15s deadline.
+            elapsed.seconds+=16  # 기존의 전체 주기 제한 시간인 15초보다 느리다.
     class References:
         symbols=('SHY','IEF','TLT','USO','SPY','QQQ')
         async def poll(self,read,*,limit):
@@ -193,7 +193,7 @@ async def test_slow_priority_delivery_and_reference_work_cannot_starve_focus_inp
         assert any(method=='prices' for method,_ in client.calls)
         assert any(method=='rankings' for method,_ in client.calls)
         assert order.index('risk_delivered')<order.index('prices')<order.index('references')
-        assert manager.focus(clock())==[]  # One observation cannot establish a return.
+        assert manager.focus(clock())==[]  # 관측값 하나만으로 수익률을 산출할 수는 없다.
         elapsed.seconds+=30
         client.calls.clear()
         await source.poll([],priority_symbols=['T001'])
@@ -222,7 +222,7 @@ async def test_budget_skipped_ranking_is_not_recorded_as_an_attempt(tmp_path):
 
 @pytest.mark.parametrize('slow_stage', ['delivery', 'http'])
 async def test_candidate_delivery_preserves_unused_request_window(tmp_path,monkeypatch,slow_stage):
-    """Local DB delay must not skip candles; spent HTTP time must stay spent."""
+    """로컬 DB 지연 때문에 봉을 건너뛰면 안 되며 이미 소모한 HTTP 시간은 그대로 반영해야 한다."""
     import sessionquant.market.source as source_module
     repo,_,_,_,manager=context(tmp_path)
     elapsed=SimpleNamespace(seconds=60.0)
@@ -250,8 +250,8 @@ async def test_candidate_delivery_preserves_unused_request_window(tmp_path,monke
             assert {'T400','T401'} <= set(delivered)
             assert manager.state['candidate_delivery_seconds']==20
         else:
-            # Candles now precede the quotes. A slow first quote still spends the
-            # request deadline, so the second quote cannot bypass that bound.
+            # 이제 봉을 호가보다 먼저 조회한다. 첫 호가가 느리면 요청 제한 시간을 소모하므로
+            # 두 번째 호가도 해당 제한을 벗어날 수 없다.
             assert candidates=={'T400','T401'}
             assert 'T400' in delivered and 'T401' not in delivered
             assert any(r['symbol']=='T401' and r['source']=='toss_orderbook'

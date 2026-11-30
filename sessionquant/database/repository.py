@@ -19,7 +19,7 @@ KINDS = ("stocks", "market_bars", "quote_snapshots", "price_samples", "news_even
 
 
 class Repository:
-    def __new__(cls, path: str | Path, *, backend: str | None = None, initialize: bool = True):
+    def __new__(cls, path: str | Path, *, backend: str | None = None, initialize: bool = True, dashboard: bool = False):
         if cls is Repository:
             from .config import database_backend
             selected = backend if backend is not None else database_backend()
@@ -27,10 +27,12 @@ class Repository:
                 raise ValueError("저장소 backend는 mysql 또는 sqlite이어야 합니다")
             if selected == "mysql":
                 from .mysql_repository import MySQLRepository
-                return MySQLRepository(path, initialize=initialize)
+                return MySQLRepository(path, initialize=initialize, dashboard=dashboard)
         return super().__new__(cls)
 
-    def __init__(self, path: str | Path, *, backend: str | None = None, initialize: bool = True):
+    def __init__(self, path: str | Path, *, backend: str | None = None, initialize: bool = True, dashboard: bool = False):
+        if dashboard and initialize:
+            raise ValueError('화면 조회 연결에서는 DB를 초기화하지 않습니다.')
         self.backend = "sqlite"
         self.path = Path(path)
         if initialize:
@@ -40,9 +42,9 @@ class Repository:
         else:
             # 화면은 기존 DB만 연다. 제어 요청 쓰기는 계속 허용한다.
             self.db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw", uri=True,
-                                      timeout=10, check_same_thread=False)
+                                      timeout=1 if dashboard else 10, check_same_thread=False)
         self.db.execute("PRAGMA synchronous=FULL")
-        self.db.execute("PRAGMA busy_timeout=10000")
+        self.db.execute("PRAGMA busy_timeout=1000" if dashboard else "PRAGMA busy_timeout=10000")
         self._in_transaction = False
         if not initialize:
             return
@@ -117,19 +119,19 @@ class Repository:
                 yield seq,json.loads(payload)
 
     def iter_credit_usage(self, checked_at, *, batch_size=500):
-        """Project credit fields; retain ambiguous legacy times for Python checks.
+        """크레딧 필드를 투영하고 시각이 불명확한 기존 행은 Python 검사용으로 유지한다.
 
-        Only validated UTC rows entirely before the check are excluded. This
-        avoids downloading old/wide payloads; JSON timestamp validation still
-        scans the ledger in SQLite because legacy rows have no time index.
+        검사 시각보다 완전히 이전인 것으로 검증된 UTC 행만 제외한다. 이 방식은 오래되거나
+        큰 페이로드의 다운로드를 피하지만 기존 행에는 시간 인덱스가 없어 SQLite의 JSON
+        타임스탬프 검증은 여전히 원장을 검사한다.
         """
         from ..models import utc
         if type(batch_size) is not int or not 1 <= batch_size <= 2000:
             raise ValueError('페이지 크기를 확인하세요.')
         cutoff=utc(checked_at).strftime('%Y-%m-%dT%H:%M:%S')
         fields=('timestamp','request_started_at','cost_usd','cost_status')
-        # Multi-path extraction preserves JSON booleans; rebuilding json_object
-        # from scalar extracts would silently turn an invalid boolean cost into 0/1.
+        # 다중 경로 추출은 JSON 불리언을 보존한다. 스칼라 추출 결과로 json_object를
+        # 재구성하면 잘못된 불리언 비용이 경고 없이 0/1로 바뀐다.
         projection='json_extract(payload,'+','.join(f"'$.{name}'" for name in fields)+')'
         settled="json_extract(payload,'$.timestamp')"
         started=f"coalesce(nullif(json_extract(payload,'$.request_started_at'),''),{settled})"
@@ -175,7 +177,7 @@ class Repository:
         return self.get_records(kind, [record_id]).get(record_id)
 
     def recent_llm_attempts(self, limit=500):
-        """Filter actual requests before limiting; prechecks must not hide requests."""
+        """실제 요청을 먼저 걸러낸 뒤 개수를 제한하여 사전 검사 때문에 요청이 숨겨지지 않게 한다."""
         if type(limit) is not int or not 1 <= limit <= 10000:
             raise ValueError('요청 조회 개수는 1~10000 정수여야 합니다.')
         rows = self.db.execute("SELECT payload FROM llm_calls WHERE "
@@ -204,7 +206,7 @@ class Repository:
         return False
 
     def record_fingerprints(self, kind, record_ids, *, include_payload=False):
-        """Hash stored bytes in the DB; normal reads return no large JSON payloads."""
+        """저장된 바이트의 해시를 DB에서 계산하며 일반 읽기에서는 큰 JSON 페이로드를 반환하지 않는다."""
         from hashlib import sha256
         if kind not in KINDS:
             raise ValueError('지원하지 않는 기록 종류입니다')
@@ -249,13 +251,13 @@ class Repository:
         return json.loads(row[0]) if row else None
 
     def load_dashboard_state(self) -> dict | None:
-        """Project current holdings/bases without transferring lifetime recovery history."""
+        """전체 복구 이력을 전송하지 않고 현재 보유 내역과 원가 기준을 투영한다."""
         from .dashboard_projection import STATE, expression, decode
         row = self.db.execute(f"SELECT {expression(STATE, 'sqlite')} FROM engine_state WHERE id=1").fetchone()
         return decode(row[0], STATE) if row else None
 
     def load_dashboard_order(self, client_id: str, *, recovery_state=True) -> dict | None:
-        """Recover one older fill's exact order reason, including legacy state-only orders."""
+        """상태에만 남은 기존 주문을 포함해 이전 체결 하나의 정확한 주문 사유를 복원한다."""
         if not isinstance(client_id, str) or not client_id or len(client_id) > 200:
             raise ValueError('주문 식별자를 확인하세요.')
         from .dashboard_projection import ORDER, expression, decode
@@ -263,12 +265,33 @@ class Repository:
             row = self.db.execute(f"SELECT {expression(ORDER, 'sqlite')} FROM orders WHERE record_id=?",
                                   (client_id,)).fetchone()
             return decode(row[0], ORDER) if row else None
-        # json_each accepts arbitrary object keys (including quotes/backslashes)
-        # and returns only the selected compact order to the dashboard process.
+        # json_each는 따옴표·역슬래시를 포함한 임의의 객체 키를 허용하며
+        # 선택한 작은 주문 데이터만 대시보드 프로세스에 반환한다.
         row = self.db.execute(f"SELECT {expression(ORDER, 'sqlite')} FROM "
             "(SELECT value AS payload FROM engine_state,JSON_EACH(engine_state.payload,'$.broker.orders') "
             "WHERE engine_state.id=1 AND key=?)", (client_id,)).fetchone()
         return decode(row[0], ORDER) if row else None
+
+    def load_dashboard_orders(self, client_ids, *, recovery_state=False) -> dict[str, dict]:
+        """화면에 필요한 주문 사유만 식별자별로 읽는다."""
+        from .dashboard_projection import ORDER, expression, decode
+        ids = list(dict.fromkeys(client_ids))
+        if len(ids) > 2000 or any(not isinstance(key, str) or not 1 <= len(key) <= 200 for key in ids):
+            raise ValueError('표시할 주문 식별자 범위를 확인하세요.')
+        found = {}
+        for start in range(0, len(ids), 100):
+            batch = ids[start:start + 100]
+            placeholders = ','.join('?' for _ in batch)
+            if recovery_state:
+                rows = self.db.execute(f"SELECT record_id,{expression(ORDER, 'sqlite')} FROM "
+                    "(SELECT key AS record_id,value AS payload FROM engine_state,"
+                    "JSON_EACH(engine_state.payload,'$.broker.orders') WHERE engine_state.id=1 "
+                    f"AND key IN ({placeholders}))", batch)
+            else:
+                rows = self.db.execute(f"SELECT record_id,{expression(ORDER, 'sqlite')} FROM orders "
+                    f"WHERE record_id IN ({placeholders})", batch)
+            found.update({row[0]: decode(row[1], ORDER) for row in rows})
+        return found
 
     def set_control(self, name: str, value) -> None:
         from ..research.journal import CONTROLS, capture_control
@@ -282,7 +305,7 @@ class Repository:
         return json.loads(row[0]) if row else default
 
     def update_control(self, name: str, update, default=None):
-        """Read and replace under a database write lock, including the first insert."""
+        """첫 삽입을 포함해 데이터베이스 쓰기 잠금 아래에서 읽고 교체한다."""
         with self.transaction():
             value = update(self.get_control(name, default))
             self.set_control(name, value)

@@ -28,7 +28,7 @@ def summarize(manager, equity_curve: list[dict], initial_cash: float) -> dict:
     slippages = []
     for fill in entries:
         order = manager.orders[fill.client_id]
-        # Limit price is a cap, not a pre-trade arrival quote. Do not call limit-to-fill difference slippage.
+        # 지정가는 상한이며 거래 직전 도착 호가가 아니다. 지정가와 체결가의 차이를 슬리피지라고 부르지 않는다.
         if hasattr(manager, "fill_slippage_bps"):
             slippages.extend(manager.fill_slippage_bps)
             break

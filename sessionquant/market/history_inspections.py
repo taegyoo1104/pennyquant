@@ -1,11 +1,11 @@
-"""Persistent coverage checks, bound to exact stored content and exchange bounds."""
+"""정확한 저장 내용과 거래소 시간 경계에 연결해 자료 확보율 검사를 영구 저장한다."""
 from datetime import timedelta
 
 from ..models import utc
 from .history import KIND, record_id, decode_history, session_quality
 
 CONTROL = 'completed_history_inspections_v1'
-# Bump whenever coverage/source/availability validation rules change.
+# 자료 확보율/출처/가용성 검증 규칙이 바뀔 때마다 버전을 올린다.
 VERSION = 1
 INCOMPLETE_RETRY_DELAY = timedelta(hours=6)
 
@@ -45,7 +45,7 @@ class HistoryInspections:
         return None
 
     def deferred(self, symbol, day, opened, closed, now):
-        """Recently exhausted history stays incomplete; this only defers API work."""
+        """최근 조회에서 더 가져올 자료가 없었던 이력도 불완전한 상태로 남으며 API 작업만 미룬다."""
         key = record_id(symbol,day)
         entry = self.deferred_entries.get(key)
         fingerprint = self.fingerprints.get(key,{}).get('fingerprint')
@@ -64,9 +64,9 @@ class HistoryInspections:
         return None
 
     def defer_retry(self, symbol, day):
-        # Only the last atomic payload/digest inspection can be reused. Callers
-        # invoke this after reaching the end of a successful backfill, never on
-        # HTTP errors, budget waits, stalled cursors or a page-limit cutoff.
+        # 마지막 원자적 페이로드/다이제스트 검사만 재사용할 수 있다. 호출자는 과거 자료
+        # 채우기가 성공적으로 끝난 뒤에만 이를 호출하며 HTTP 오류, 예산 대기,
+        # 정체된 커서나 페이지 제한에 걸린 경우에는 호출하지 않는다.
         key = record_id(symbol,day)
         entry = self.last_incomplete_checks.get(key)
         if entry is None:
@@ -84,8 +84,8 @@ class HistoryInspections:
         if deferred is not None:
             return deferred['quality'], deferred['reason']
         key = record_id(symbol,day)
-        # Read payload and digest in the same SELECT. Never sign a different row
-        # if another writer changed it between a quality check and hashing.
+        # 동일한 SELECT에서 페이로드와 다이제스트를 읽는다. 품질 검사와 해시 계산 사이에
+        # 다른 쓰기 주체가 행을 바꾸더라도 다른 내용의 행에 검증 표식을 남기지 않는다.
         found = self.repo.record_fingerprints(KIND,[key],include_payload=True).get(key,{})
         row = found.get('payload')
         if key in self.entries:
@@ -125,7 +125,7 @@ class HistoryInspections:
             return
         cutoff = str((utc(now)-timedelta(days=90)).date())
         entries = {key:value for key,value in self.entries.items() if key.rsplit(':',1)[-1] >= cutoff}
-        # Bound cache size across changing watchlists; eviction only causes rechecking.
+        # 감시 목록이 바뀌어도 캐시 크기를 제한하며 캐시 제거는 재검사만 유발한다.
         self.entries = dict(sorted(entries.items(),key=lambda row:row[0].rsplit(':',1)[-1])[-5000:])
         deferred = {key:value for key,value in self.deferred_entries.items()
                     if key.rsplit(':',1)[-1] >= cutoff}

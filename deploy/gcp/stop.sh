@@ -24,8 +24,8 @@ if ((db_status != 0)); then
         "$(date -u +%FT%TZ)" "$db_status" > /etc/sessionquant/backup-status) || true
     echo 'DB 실행 상태 조회 실패: 이번 백업을 확인하지 못했습니다. 기존 디스크를 보존하고 종료합니다.' >&2
 elif [[ "$db_services" == db ]]; then
-    # Two 90-minute backups, 45-minute cleanup and ample shutdown grace
-    # fit inside the 4.5-hour service. Never treat timeout as success.
+    # 90분 백업 두 번, 45분 정리, 충분한 종료 유예를
+    # 서비스의 4.5시간 안에 마친다. 시간 초과를 성공으로 처리하지 않는다.
     backup_status_before=$(cat /etc/sessionquant/backup-status 2>/dev/null || echo MISSING)
     timeout --kill-after=30 5400 /opt/sessionquant/deploy/gcp/backup.sh
     backup_result=$?
@@ -33,10 +33,10 @@ elif [[ "$db_services" == db ]]; then
         result=1
         (umask 077; printf 'SKIPPED %s reason=BACKUP_FAILED\n' "$(date -u +%FT%TZ)" \
             > /etc/sessionquant/retention-status) || true
-        # Also covers an early refusal, timeout, or a killed backup process.
+        # 초기 거부, 시간 초과, 백업 프로세스 강제 종료도 처리한다.
         install -d -m 700 /etc/sessionquant
-        # Keep the stage/error recorded by backup.sh; cover hard kills and early
-        # failures separately so an old UPLOADED status cannot permit restart.
+        # backup.sh가 기록한 단계와 오류를 유지한다. 강제 종료와 초기 실패는 별도로 처리해
+        # 이전 UPLOADED 상태가 재시작을 허가하지 못하게 한다.
         if ! grep -q '^FAILED ' /etc/sessionquant/backup-status 2>/dev/null || \
             [[ $(cat /etc/sessionquant/backup-status 2>/dev/null) == "$backup_status_before" ]]; then
             (umask 077; printf 'FAILED %s phase=SHUTDOWN exit_code=%s\n' \
@@ -48,8 +48,8 @@ elif [[ "$db_services" == db ]]; then
             echo "백업 실패: 종료 코드 $backup_result. DB 디스크는 유지됩니다." >&2
         fi
     else
-        # Verify a fresh backup once, then keep one live DB lease/connection.
-        # Ordinary receipts still expire; the grant cannot cross a restart.
+        # 새 백업을 한 번 검증한 뒤 활성 DB 사용권과 연결을 하나씩 유지한다.
+        # 일반 확인 기록은 여전히 만료되며, 재시작 후에는 이 허가가 이어지지 않는다.
         timeout --kill-after=15 "$((sq_cleanup_seconds + 30))" bash /opt/sessionquant/deploy/gcp/retention_after_update.sh "$backup_status_before" --nightly
         retention_result=$?
         if ((retention_result != 0)); then
@@ -58,8 +58,8 @@ elif [[ "$db_services" == db ]]; then
                 > /etc/sessionquant/retention-status) || true
             echo '자료 정리가 끝나지 않았습니다. 성공한 백업을 유지하고 점검 화면에서 확인하세요.' >&2
         else
-            # Freeze before the final compact logical backup. Inspection keeps
-            # this DB instance running; a restart invalidates reuse.
+            # 마지막으로 작은 논리 백업을 만들기 전에 동결한다. 점검 중에는
+            # 이 DB 인스턴스를 계속 실행하며, 재시작하면 재사용이 무효화된다.
             if python3 deploy/gcp/nightly_checkpoint.py seal &&
                 timeout --kill-after=30 5400 bash /opt/sessionquant/deploy/gcp/backup.sh &&
                 python3 deploy/gcp/nightly_checkpoint.py record; then
@@ -73,9 +73,9 @@ elif [[ "$db_services" == db ]]; then
 else
     echo '실행 중인 DB가 없습니다. 기존 디스크를 보존합니다.'
 fi
-# Keep the sealed DB running for read-only inspection and backup reuse.
-# Volumes and disks are never removed; failed work never gets a checkpoint.
+# 읽기 전용 점검과 백업 재사용을 위해 봉인된 DB를 계속 실행한다.
+# 볼륨과 디스크를 제거하지 않으며 실패한 작업에는 체크포인트를 만들지 않는다.
 sync
 bash deploy/gcp/inspect.sh || result=1
-# An available inspection dashboard is not proof of a successful backup.
+# 점검 대시보드를 사용할 수 있다는 사실이 백업 성공을 입증하지는 않는다.
 exit "$result"

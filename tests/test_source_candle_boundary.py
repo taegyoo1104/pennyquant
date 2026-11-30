@@ -1,4 +1,4 @@
-"""A slow candle response must not consume the following minute's refresh."""
+"""느린 봉 응답이 다음 분의 새로고침 기회를 소모하면 안 된다."""
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -16,7 +16,7 @@ async def test_candle_request_crossing_boundary_refreshes_next_minute(
         tmp_path, monkeypatch, slow_stage):
     import sessionquant.market.source as source_module
     repo, _, _, _, manager = context(tmp_path)
-    elapsed = SimpleNamespace(seconds=359.)  # 16:05:59, two seconds before receipt.
+    elapsed = SimpleNamespace(seconds=359.)  # 수신 2초 전인 16:05:59.
     clock = lambda: NOW+timedelta(seconds=elapsed.seconds)
     monkeypatch.setattr(source_module, 'monotonic', lambda: elapsed.seconds)
     monkeypatch.setattr(manager, 'light_symbols', lambda now: [])
@@ -50,12 +50,12 @@ async def test_candle_request_crossing_boundary_refreshes_next_minute(
         second = await source.poll([], priority_symbols=['T001'])
         assert len(requests) == 2
         assert second.bars[0].timestamp == NOW+timedelta(minutes=6)
-        assert manager.state['last_cycle_calls'] == 2  # Quote and fresh candles.
+        assert manager.state['last_cycle_calls'] == 2  # 호가와 최신 봉.
 
         third = await source.poll([], priority_symbols=['T001'])
-        assert len(requests) == 2  # The successful minute-six request still deduplicates.
+        assert len(requests) == 2  # 6분째에 성공한 요청도 중복 제거 대상이다.
         assert third.bars == []
-        assert manager.state['last_cycle_calls'] == 1  # Quote only.
+        assert manager.state['last_cycle_calls'] == 1  # 호가만 해당한다.
     finally:
         repo.close()
 
@@ -86,7 +86,7 @@ async def test_failed_candle_request_does_not_mark_minute_or_bypass_backoff(
         failed = await source.poll([], priority_symbols=['T001'])
         assert failed.errors[0]['http_status'] == http_status
         assert 'T001' not in manager.state['last_bars_fetch']
-        assert manager.state['last_cycle_calls'] == 3  # Metadata, quote, failed candles.
+        assert manager.state['last_cycle_calls'] == 3  # 메타데이터, 호가, 실패한 봉 요청.
 
         await source.poll([], priority_symbols=['T001'])
         if http_status == 429:

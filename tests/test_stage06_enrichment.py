@@ -180,7 +180,7 @@ async def test_failed_analysis_can_refetch_after_restart_and_revision_is_not_a_d
     clock = [NOW]
     first = ArticleEnricher(repo, policies=POLICY, fetcher=fake, clock=lambda: clock[0])
     row, value = await first.enrich(article())
-    # No completed analysis marker: a crash or LLM failure must not consume this version.
+    # 분석 완료 표식이 없으므로 비정상 종료나 LLM 실패로 이 버전을 처리한 것으로 간주하면 안 된다.
     clock[0] += timedelta(minutes=16)
     restored = ArticleEnricher(repo, policies=POLICY, fetcher=fake, clock=lambda: clock[0])
     retry, value = await restored.enrich(article())
@@ -190,7 +190,7 @@ async def test_failed_analysis_can_refetch_after_restart_and_revision_is_not_a_d
     fake.data = document(datePublished='2026-11-13T15:10:00Z')
     revised, value = await restored.enrich(article())
     assert value is not None and revised['status'] == 'ELIGIBLE_FOR_LLM'
-    assert revised['content_hash'] == row['content_hash']  # Same body, revised explicit publication metadata.
+    assert revised['content_hash'] == row['content_hash']  # 본문은 같고 명시적 발행 메타데이터만 수정되었다.
     assert revised['document_version'] != row['document_version']
     assert all(r.get('body') is None for r in repo.all('news_enrichments'))
 

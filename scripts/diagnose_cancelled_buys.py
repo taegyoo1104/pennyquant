@@ -1,7 +1,7 @@
-"""Bounded, read-only comparison of cancelled Paper buys and recorded engine checks.
+"""취소된 모의거래 매수와 기록된 엔진 검사를 제한된 범위에서 읽기 전용으로 비교한다.
 
-Run inside the existing app image with ``python -u - < this_file``. No market or
-AI requests, writes, initialization, or full research-payload downloads occur.
+기존 앱 이미지 안에서 ``python -u - < this_file``로 실행한다. 시장 데이터 및
+AI 요청, 쓰기, 초기화, 전체 리서치 데이터 다운로드는 수행하지 않는다.
 """
 import json
 import os

@@ -27,7 +27,7 @@ def quote(received_at=NOW):
 
 def test_capture_does_not_merge_recordings_and_locks_writer(tmp_path):
     path = tmp_path / "capture.jsonl"
-    path.touch()  # a following consumer may have created an empty file
+    path.touch()  # 뒤따르는 소비자가 빈 파일을 만들었을 수 있다.
     with capture_file(path) as stream:
         with pytest.raises(ValueError, match="already writing"):
             with capture_file(path):

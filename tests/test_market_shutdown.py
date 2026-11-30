@@ -27,10 +27,10 @@ def test_close_deadline_accounts_for_dst_and_early_close(now,end):
 
 
 @pytest.mark.parametrize('now',[
-    '2026-11-15T13:00:00+00:00',  # Sunday
-    '2026-11-26T13:00:00+00:00',  # Thanksgiving
+    '2026-11-15T13:00:00+00:00',  # 일요일
+    '2026-11-26T13:00:00+00:00',  # 추수감사절
     '2026-11-16T21:05:00+00:00',
-    '2026-11-17T01:00:00+00:00',  # UTC next day, still Monday evening in New York
+    '2026-11-17T01:00:00+00:00',  # UTC로는 다음 날이지만 뉴욕에서는 여전히 월요일 저녁이다.
 ])
 def test_closed_or_nontrading_day_does_not_wait_until_next_session(now):
     assert shutdown_delay(datetime.fromisoformat(now))==0

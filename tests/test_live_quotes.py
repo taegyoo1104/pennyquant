@@ -1,4 +1,4 @@
-"""Stream delivery through the real Paper engine, including failure paths."""
+"""실패 경로를 포함해 실제 Paper 엔진을 통한 스트림 전달을 검증한다."""
 import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -32,8 +32,8 @@ def offer(feed,quote):
 
 
 def prepare(value):
-    # Reuse real raw minute bars and listing evidence, but the simple strategy
-    # deliberately has no RVOL or reference-market prerequisite.
+    # 실제 원시 분봉과 상장 근거를 재사용하되, 이 단순 전략에는
+    # 의도적으로 RVOL이나 참고 시장 선행 조건을 두지 않는다.
     value.engine.strategy=value.engine.market.strategy='pullback_simple'
     value.engine.use_market_filter=value.engine.market.use_market_filter=False
     rows=[r for r in value.rows if r['kind']!='quote' and event_time(r)<=NOW+timedelta(seconds=1)]
@@ -58,7 +58,7 @@ def test_stream_batch_passes_heartbeat_watermark_without_forging_receipt(observe
     offer(feed,replace(quote,timestamp=clock.now,received_at=clock.now))
     observed.engine.apply_batch(delivery.events(['AAPL'],clock.now),clock.now)
     assert [fill.side for fill in observed.engine.broker.fills]==['buy']
-    # A new connection or newly received duplicate is not new liquidity.
+    # 새 연결이나 새로 수신한 중복 데이터는 새로운 유동성이 아니다.
     feed._invalidate('DISCONNECTED');feed._acked=True
     offer(feed,replace(quote,timestamp=clock.now,received_at=clock.now))
     assert delivery.events(['AAPL'],clock.now)==[]
@@ -97,7 +97,7 @@ def test_risk_rest_quote_exits_held_symbol_when_feed_disconnected(observed):
         observed.engine.apply_batch(delivery.events(['AAPL'],clock.now),clock.now)
     assert 'AAPL' in observed.engine.broker.positions
     feed._invalidate('DISCONNECTED')
-    # No focus membership. The held position remains in risk subscriptions.
+    # 집중 대상에는 포함되지 않지만, 보유 포지션은 위험 관리 구독에 남는다.
     watchlist=SimpleNamespace(light_symbols=lambda t:['MSFT'],focus=lambda t:['MSFT'])
     assert delivery.synchronize(watchlist,observed.engine.broker,clock.now)==['AAPL','MSFT']
     assert set(feed._desired)=={'AAPL','MSFT'}
@@ -246,7 +246,7 @@ def test_disconnect_recording_replays_pending_buy_cancellation(observed,tmp_path
     observed.repo.record('universe_history',observed.universe.snapshots[0])
     clock.now+=timedelta(seconds=1)
     quote=prepare(observed)
-    # Receipt precedes delivery, and recording must preserve both clocks.
+    # 수신이 전달보다 먼저 일어나며, 기록은 두 시각을 모두 보존해야 한다.
     offer(feed,replace(quote,timestamp=clock.now,received_at=clock.now))
     clock.now+=timedelta(seconds=1)
     observed.engine.apply_batch(delivery.events(['AAPL'],clock.now),clock.now)
@@ -258,8 +258,8 @@ def test_disconnect_recording_replays_pending_buy_cancellation(observed,tmp_path
     export_recording(observed.repo,tmp_path/'ws-recording')
     replay=replay_recording(tmp_path/'ws-recording',tmp_path/'ws-replay.db',use_market_filter=False)
     assert replay['state']==observed.engine.broker.to_state()
-    # A real process restart loses feed memory, but the emitted/cancelled setup
-    # remains consumed even after a valid new connection restores entry access.
+    # 실제 프로세스 재시작으로 피드 메모리는 사라지지만, 유효한 새 연결로
+    # 진입 권한이 복원된 뒤에도 이미 발행되거나 취소된 설정은 사용 완료 상태를 유지한다.
     feed,clock,delivery=receiver(clock.now+timedelta(seconds=1))
     restored=SessionEngine(observed.repo,observed.universe,synthetic=True,strategy='pullback_simple',
         strict_market_data=True,paper_data_policy='observed_paper_v1',use_market_filter=False,
@@ -316,7 +316,7 @@ def test_reconnect_bad_book_cannot_unlock_cached_engine_quote_for_delayed_bar(ob
     assert not observed.repo.all('order_intents')
     now+=timedelta(seconds=1)
     if restart:
-        # Feed ordering memory disappears on process restart; engine state does not.
+        # 프로세스 재시작 시 피드의 순서 메모리는 사라지지만 엔진 상태는 유지된다.
         feed,clock,delivery=receiver(now)
         engine=SessionEngine(observed.repo,observed.universe,synthetic=True,strategy='pullback_simple',
             strict_market_data=True,paper_data_policy='observed_paper_v1',use_market_filter=False,
@@ -333,7 +333,7 @@ def test_reconnect_bad_book_cannot_unlock_cached_engine_quote_for_delayed_bar(ob
     engine.apply_batch(batch_events(delayed,delivered_at=now,last_time=engine.last_time),now)
     assert not observed.repo.all('order_intents')
     assert 'websocket_quote_unavailable' in observed.repo.get_control(VIEW)['rows'][0]['blockers']
-    # A genuinely newer valid book reopens eligibility; same setup still submits once.
+    # 실제로 더 최신인 유효 호가장은 적격성을 다시 열지만, 같은 설정의 제출은 한 번으로 유지된다.
     clock.now=now+timedelta(seconds=1)
     offer(feed,replace(quote,timestamp=clock.now,received_at=clock.now))
     assert not delivery.entry_allowed('AAPL',clock.now,known_quotes=engine.market.quotes)
@@ -364,7 +364,7 @@ def test_newer_book_must_reach_engine_after_disconnect_or_conflict_before_delaye
     if fault=='reconnect':
         feed._invalidate('DISCONNECTED');feed._generation+=1;feed._acked=True
     else:
-        # Both frames arrive before the next engine heartbeat/guard invocation.
+        # 두 프레임 모두 다음 엔진 하트비트/보호 검사 호출 전에 도착한다.
         offer(feed,replace(quote,bid=quote.bid+5,ask=quote.ask+5,received_at=clock.now))
     offer(feed,replace(quote,timestamp=clock.now,received_at=clock.now))
     assert feed.latest('AAPL',clock.now) is not None
@@ -376,8 +376,8 @@ def test_newer_book_must_reach_engine_after_disconnect_or_conflict_before_delaye
     assert len(observed.repo.all('order_intents'))==1
     clock.now+=timedelta(seconds=1)
     offer(feed,replace(quote,timestamp=clock.now,received_at=clock.now))
-    # Once this connection has supplied the engine, normal batching doesn't
-    # cancel its pending order merely because the next stream update is newer.
+    # 이 연결이 엔진에 데이터를 공급한 뒤에는 다음 스트림 갱신이 더 최신이라는
+    # 이유만으로 일반 일괄 처리가 대기 주문을 취소하지 않는다.
     assert delivery.entry_allowed('AAPL',clock.now,known_quotes=engine.market.quotes)
     engine.apply_batch(delivery.events(['AAPL'],clock.now,known_quotes=engine.market.quotes),clock.now)
     assert len(observed.repo.all('order_intents'))==1

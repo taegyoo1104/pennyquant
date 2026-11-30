@@ -1,4 +1,4 @@
-"""Regression checks for durable identity, resumption marks and live causality."""
+"""영속적 식별자, 재개 표식과 실시간 인과관계의 회귀를 검사한다."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,7 +28,7 @@ def one_tape(tmp_path):
 def test_replay_resume_requires_same_file_content(tmp_path):
     tape, db = one_tape(tmp_path)
     replay(tape, db, Settings(), "pullback")
-    # Same path and event count; changing old prices must invalidate the cursor.
+    # 경로와 이벤트 수가 같아도 과거 가격이 바뀌면 커서를 무효화해야 한다.
     write_events(tape, [Event("quote", q(bid=2.098, ask=2.102))])
     with pytest.raises(ValueError, match="(?i)(changed|content|hash|identity|differs)"):
         replay(tape, db, Settings(), "pullback", resume=True)
@@ -136,7 +136,7 @@ def test_follow_resume_requires_unchanged_consumed_prefix(tmp_path, monkeypatch)
     repo.set_control("follow_offset", len(consumed))
     repo.set_control("follow_prefix_sha256", hashlib.sha256(consumed).hexdigest())
     repo.close()
-    # Same filename, same byte length: inode/size checks alone cannot detect it.
+    # 파일명과 바이트 수가 같으므로 inode·크기 검사만으로는 변경을 감지할 수 없다.
     write_events(tape, [Event("quote", q(bid=2.098, ask=2.102))])
     assert tape.stat().st_size == len(consumed)
 

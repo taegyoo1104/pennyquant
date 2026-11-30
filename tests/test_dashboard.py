@@ -1,4 +1,4 @@
-"""Exercise rendered dashboard states and persistent entry controls."""
+"""렌더링된 대시보드 상태와 영속적인 진입 제어를 검증한다."""
 from __future__ import annotations
 
 import json
@@ -135,7 +135,7 @@ def setup_monitor_db(tmp_path, monkeypatch, *, status="connected", error=None):
         repo.record("stocks", msft)
         repo.record("price_samples", {**msft, "id": "MSFT-1"})
     repo.close()
-    # A monitoring DB must not display a coincidental demo/performance file.
+    # 모니터링 DB는 우연히 존재하는 데모/성과 파일을 표시해서는 안 된다.
     report_path.write_text("not a valid report", encoding="utf-8")
     return db_path
 
@@ -150,7 +150,7 @@ def test_monitor_displays_observed_prices_without_paper_account_or_controls(tmp_
     assert not any(button.label in {"신규 진입 중지", "신규 진입 재개"} for button in app.button)
     assert next(item for item in app.metric if item.label == "관심 종목").value == "2개"
     assert next(item for item in app.metric if item.label == "현재가 수신 종목").value == "2개"
-    assert not app.error  # unrelated invalid report is not read in monitor mode
+    assert not app.error  # 모니터링 모드에서는 관련 없는 잘못된 보고서를 읽지 않는다.
     assert not app.get("download_button")
     prices = next(item.value for item in app.dataframe if "현재가 ($)" in item.value.columns)
     assert set(prices["종목"]) == {"AAPL", "MSFT"}

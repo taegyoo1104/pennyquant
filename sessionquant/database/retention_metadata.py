@@ -1,14 +1,14 @@
-"""Small, transactionally maintained metadata for research retention only.
+"""연구 자료의 보관 기간 정리만을 위해 트랜잭션으로 유지하는 작은 메타데이터.
 
-No source JSON, financial records or deletion policy are changed. Legacy rows
-without metadata take the original checked path until a bounded cleanup reads
-them. Database triggers cover all writers, including older application versions.
+원본 JSON, 금융 기록이나 삭제 정책은 바꾸지 않는다. 메타데이터가 없는 기존 행은
+제한된 정리 작업이 읽기 전까지 원래의 검증 경로를 사용한다. 데이터베이스 트리거는
+구버전 애플리케이션을 포함한 모든 쓰기 주체의 변경을 반영한다.
 """
 import logging
 
 TABLE = 'sq_research_retention_meta'
-# Install update synchronization first: an interrupted initializer must never
-# leave insert-only metadata that later source updates can silently invalidate.
+# 갱신 동기화를 먼저 설치한다. 초기화가 중단되어도 삽입에만 반응하는 메타데이터를
+# 남겨 이후의 원본 갱신으로 알림 없이 무효화되는 일이 없어야 한다.
 TRIGGERS = ('sq_research_retention_update_v1', 'sq_research_retention_insert_v1')
 MAX_BYTES = 16384
 JOIN = (f'{TABLE} m ON m.source_seq=r.seq AND m.namespace=r.namespace '
@@ -16,7 +16,7 @@ JOIN = (f'{TABLE} m ON m.source_seq=r.seq AND m.namespace=r.namespace '
 
 
 def projection(source='payload'):
-    # Changing these protection fields requires a new metadata/trigger version.
+    # 이 보호 필드를 변경하려면 메타데이터/트리거 버전을 올려야 한다.
     from .retention import _projection
     return _projection('research_events', source)
 
@@ -48,13 +48,13 @@ def install(repo):
         try:
             repo._execute(f'CREATE TRIGGER {name} AFTER {event} ON pq_research_events FOR EACH ROW {body}')
         except Exception as exc:
-            # Optional optimization: restricted accounts / untrusted binary-log
-            # trigger creation must keep the existing fully checked path usable.
+            # 선택적인 최적화다. 계정 권한이 제한되거나 바이너리 로그의 신뢰 설정 때문에
+            # 트리거를 생성할 수 없어도 기존의 완전한 검증 경로는 계속 사용할 수 있어야 한다.
             if getattr(exc, 'code', None) in {1142, 1227, 1419}:
                 logging.getLogger(__name__).warning('정리 요약 자동 갱신 권한 없음: 기존 보존 검사로 처리합니다.')
                 repo._research_retention_metadata = False
                 return
-            if getattr(exc, 'code', None) != 1359:  # concurrent initializer won
+            if getattr(exc, 'code', None) != 1359:  # 동시에 실행된 다른 초기화 작업이 먼저 완료했다.
                 raise
     repo._research_retention_metadata = True
 
@@ -95,11 +95,11 @@ def read(repo, keys, condition):
 
 
 def backfill(repo, rows):
-    """At most the already-read small payload batch; no table-wide migration.
+    """이미 읽은 작은 페이로드 묶음만 처리하며 테이블 전체를 이관하지 않는다.
 
-    Explicit source locks serialize with updates even under READ COMMITTED;
-    the following projection sees the current row and its update trigger.
-    The source timestamp must still match the record checked by the caller.
+    명시적인 원본 잠금으로 READ COMMITTED에서도 갱신과 실행 순서를 보장한다.
+    이후 투영은 현재 행과 갱신 트리거의 결과를 본다. 원본 타임스탬프는 여전히
+    호출자가 검사한 기록과 일치해야 한다.
     """
     if not rows:
         return
@@ -134,8 +134,8 @@ def delete(repo, selected, cutoff, condition):
         f'WHERE r.namespace=%s AND r.seq IN ({placeholders}) '
         'AND r.captured_at<%s AND r.created_at<%s AND r.updated_at<%s '
         f'AND ({predicate(condition)})', params)
-    # Oversized / legacy metadata uses precisely the original predicate. An
-    # updated or absent source is still rejected by the original date guards.
+    # 크기가 너무 크거나 구버전인 메타데이터에는 원래 조건식을 그대로 적용한다.
+    # 갱신되었거나 없는 원본은 여전히 원래의 날짜 보호 조건이 거부한다.
     removed += repo._execute(
         f'DELETE FROM pq_research_events WHERE namespace=%s AND seq IN ({placeholders}) '
         f'AND captured_at<%s AND created_at<%s AND updated_at<%s AND ({condition}) '

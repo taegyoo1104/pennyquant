@@ -26,7 +26,7 @@ def shutdown_delay(now: datetime, grace_minutes: int = 5) -> int:
 
 
 def startup_delay(now: datetime) -> int:
-    """A cold start after the close is inspection, including the five-minute grace."""
+    """폐장 후 새로 시작하면 5분 유예 시간 안이라도 점검 모드로 실행한다."""
     from .market.bars import session_bounds
     bounds = session_bounds(now)
     return shutdown_delay(now) if bounds and utc(now) < bounds[1] else 0

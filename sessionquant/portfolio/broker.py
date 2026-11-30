@@ -170,12 +170,12 @@ class PaperBroker:
                 'source':'paper_assumption','fill_model_version':order.fill_model_version})
 
     def submit_buy_with_quote(self, intent, quote, now, *, paper_tradable=None, buy_fill_guard=None):
-        """Explicit paper assumption: attempt a new buy on its submission book once."""
+        """명시적 모의 체결 가정: 새 매수 주문은 제출 시점의 호가장으로 한 번 체결을 시도한다."""
         if intent.side!='buy':raise ValueError('모의 매수 주문이 필요합니다.')
         return self._submit_with_quote(intent,quote,now,paper_tradable=paper_tradable,buy_fill_guard=buy_fill_guard)
 
     def submit_sell_with_quote(self, intent, quote, now, *, sell_fill_guard=None):
-        """Attempt a new paper exit on its current bid, without a new-quote wait."""
+        """새 호가를 기다리지 않고 현재 매수호가로 새 모의 청산 주문의 체결을 시도한다."""
         if intent.side!='sell':raise ValueError('모의 매도 주문이 필요합니다.')
         return self._submit_with_quote(intent,quote,now,sell_fill_guard=sell_fill_guard)
 

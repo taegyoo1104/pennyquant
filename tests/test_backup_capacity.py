@@ -1,4 +1,4 @@
-"""Measured production failure, live reserve and status are independent of SQL."""
+"""실측한 운영 실패, 현재 여유 공간과 상태는 SQL과 독립적이다."""
 import importlib.util
 import io
 import json
@@ -38,7 +38,7 @@ def test_dump_reserves_second_copy_before_writing_and_never_overwrites(tmp_path,
     class Source(io.BytesIO):
         def read(self, size):
             if self.tell():
-                available[0] = capacity.RESERVE + 11  # next write needs 4+2*4=12
+                available[0] = capacity.RESERVE + 11  # 다음 쓰기에는 4+2*4=12가 필요하다.
             return super().read(size)
     with pytest.raises(OSError, match='백업 공간 부족'):
         capacity.write_dump(Source(b'abcdefgh'), output, 0)
@@ -83,7 +83,7 @@ def test_monitor_metadata_only_separate_from_sealed_app_and_one_report(tmp_path)
 
 
 def test_monitor_is_outside_nightly_file_identity():
-    # See test_nightly_checkpoint.py for the actual reuse validation.
+    # 실제 재사용 검증은 test_nightly_checkpoint.py를 참조한다.
     assert '/var/lib/sessionquant/health:/app/health:ro' in (ROOT/'deploy/gcp/compose.yaml').read_text()
 
 
@@ -110,7 +110,7 @@ def test_low_capacity_check_aborts_before_dump_and_preserves_previous(tmp_path):
     result = subprocess.run(['bash',str(deploy/'backup.sh')], env={**os.environ,
         'PATH':str(bindir)+':'+os.environ['PATH'], 'CALLS':str(calls)}, capture_output=True,text=True,timeout=10)
     assert result.returncode != 0
-    assert len(calls.read_text().splitlines()) == 1  # app status only, no dump
+    assert len(calls.read_text().splitlines()) == 1  # 앱 상태만 조회하며 덤프는 생성하지 않는다.
     assert 'phase=CAPACITY' in (etc/'backup-status').read_text()
     assert (data/'backups/sessionquant-previous.tar.gz').read_bytes() == b'keep'
     assert not list((data/'backups').glob('.working.*'))

@@ -26,7 +26,7 @@ def current_status(state, now=None):
 
 
 def focus_is_monitored(row, now):
-    """Collection membership for display only; this never grants entry eligibility."""
+    """표시 전용 수집 대상 포함 여부이며 진입 적격성을 부여하지 않는다."""
     try:
         deadline = row.get('focus_monitor_until') or row.get('focus_valid_until')
         return bool(row.get('focused') and deadline and utc(deadline) > now)
@@ -35,7 +35,7 @@ def focus_is_monitored(row, now):
 
 
 def market_cap_text(row):
-    """Display the supplied currency without converting or changing ranking inputs."""
+    """통화를 변환하거나 순위 입력을 변경하지 않고 제공된 통화로 표시한다."""
     from .session_app import decimal_value
     currency = row.get('currency')
     if currency == 'KRW':

@@ -1,4 +1,4 @@
-"""Display a bounded incident archive without querying full candle histories."""
+"""전체 봉 이력을 조회하지 않고 범위를 제한한 사고 기록을 표시한다."""
 import json
 
 

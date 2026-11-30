@@ -1,4 +1,4 @@
-"""Saved AI narration, separate from authoritative code decisions."""
+"""최종 판단의 기준인 코드 결정과 구분된 저장 AI 설명이다."""
 import re
 from html import escape
 
@@ -6,7 +6,7 @@ import streamlit as st
 
 from .labels import LABELS
 
-# Do not substitute the full label catalog: LOW/HIGH/GOOD can be stock tickers.
+# 전체 레이블 목록으로 치환하지 않는다. LOW/HIGH/GOOD는 종목 티커일 수 있다.
 _NARRATION_LABELS = {code: LABELS[code] for code in
                      ('pullback_simple', 'pullback', 'momentum', 'gap_breakout', 'vwap')}
 _NARRATION_LABELS.update({
@@ -23,13 +23,13 @@ SESSION_WAITS = {'PREOPEN', 'POSTCLOSE', 'SESSION_WAIT'}
 
 
 def narration_text(value):
-    """Display known codes in Korean in both generated and saved-news prose."""
+    """생성된 설명과 저장된 뉴스 문장에 있는 알려진 코드를 한국어로 표시한다."""
     def replace(match):
         label = _NARRATION_LABELS[match['code']]
         particle = match['particle'] or ''
         if particle:
-            # All display names end in Hangul. Keep 'UNKNOWN로' -> '미확인으로'
-            # and 'CONFIRMED으로' -> '확인 완료로' grammatical, including quotes.
+            # 모든 표시 이름은 한글로 끝난다. 'UNKNOWN로' -> '미확인으로'와
+            # 'CONFIRMED으로' -> '확인 완료로'의 조사를 따옴표가 있어도 문법에 맞게 유지한다.
             final = (ord(label[-1])-0xAC00) % 28
             particle = '으로' if final not in (0, 8) else '로'
         return label+match['quotes']+particle
@@ -38,7 +38,7 @@ def narration_text(value):
 
 
 def missing_strategy_decision(view):
-    """Only an explicit empty-decision fact supports the recorded-state fallback."""
+    """결정이 없다는 명시적 사실이 있을 때만 저장된 상태로 대체한다."""
     facts = view.get('facts')
     rows = facts.get('strategy') if isinstance(facts, dict) else None
     return (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
@@ -47,24 +47,24 @@ def missing_strategy_decision(view):
 
 
 def explanation_text(view, key):
-    """Present saved narration without internal codes or invented missing-record causes."""
+    """내부 코드를 노출하거나 기록 누락 원인을 지어내지 않고 저장된 설명을 표시한다."""
     if key == 'strategy' and missing_strategy_decision(view):
         return '입력 기준 시점에 기록된 전략 판단이 없습니다. 이 기록만으로는 매수 대기 이유를 알 수 없습니다.'
     return narration_text(((view.get('sections') or {}).get(key) or {}).get('text'))
 
 
 def explanation_items(text):
-    """Keep all saved words; turn older single-paragraph narration into readable items."""
+    """저장된 문구를 모두 유지하며 이전의 단일 문단 설명을 읽기 쉬운 항목으로 나눈다."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if len(lines) == 1:
-        # Decimal prices and quantities have no space after the dot. Do not
-        # reformat their precision or infer which trades/news belong together.
+        # 소수 가격과 수량의 소수점 뒤에는 공백이 없다.
+        # 정밀도를 바꾸거나 어떤 거래와 뉴스가 서로 관련되는지 추정하지 않는다.
         lines = re.split(r'(?<=[.!?])\s+', lines[0])
     return [re.sub(r'^(?:[-•]|\d+[.)])\s+', '', line) for line in lines]
 
 
 def explanation_section(view, key, title):
-    """Escaped, unabridged narration shared by the home and detailed views."""
+    """홈과 상세 화면에서 공유하는, 이스케이프 처리된 축약 없는 설명이다."""
     items = explanation_items(explanation_text(view, key))
     if not items:
         return ''
@@ -74,7 +74,7 @@ def explanation_section(view, key, title):
 
 
 def explanation_status(view):
-    """Use bounded reason codes, never raw provider errors or credentials."""
+    """정해진 범위의 사유 코드만 사용하며 공급자 오류 원문이나 인증정보는 사용하지 않는다."""
     if view.get('status') == 'PREOPEN':
         from .session_app import timestamp
         return '개장 대기 · '+timestamp(view.get('opens_at'))+'부터 새 AI 브리핑을 준비합니다.'
@@ -120,7 +120,7 @@ def budget_caption(view):
 
 
 def saved_news_html(view, now=None):
-    """Use the already validated news facts when a new narration cannot run."""
+    """새 설명을 생성할 수 없으면 이미 검증된 뉴스 사실을 사용한다."""
     from datetime import datetime, timedelta, timezone
     from ..models import utc
     from .session_app import timestamp
@@ -156,7 +156,7 @@ def render_previous_attempt(view):
 
 
 def render_explanation_summary(view):
-    """Retain the last successful narration while exposing refresh failures."""
+    """갱신 실패를 표시하면서 마지막으로 성공한 설명을 유지한다."""
     from .session_app import timestamp
     view = view or {}
     saved = saved_explanation(view)

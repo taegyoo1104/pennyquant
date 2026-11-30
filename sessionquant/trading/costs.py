@@ -1,13 +1,13 @@
-"""Conservative USD order-cost estimates and net-return exit levels.
+"""보수적인 USD 주문 비용 추정과 순수익률 기준 청산 가격.
 
-Toss API public schedule, checked 2026-11-13:
+2026-11-13에 확인한 Toss API 공개 수수료표:
 https://home.tossinvest.com/ko/open-api
-0.1% each side, commission waived when the TOTAL filled order value <= $10.
-https://corp.tossinvest.com/ko/faq (search: 수수료)
-US sells add SEC fee 0.00206%, minimum $0.01. These estimates round charges UP
-to cents; actual broker rounding, account discounts and future rate changes can
-differ. TAF is configurable rather than assumed to be an extra Toss charge.
-Currency conversion and annual capital-gains tax are not per-order charges.
+매수·매도 각각 0.1%이며, 주문의 총 체결 금액이 $10 이하면 수수료를 면제한다.
+https://corp.tossinvest.com/ko/faq (검색: 수수료)
+미국 주식 매도에는 SEC 수수료 0.00206%, 최소 $0.01을 추가한다. 추정 비용은
+센트 단위로 올림하며 실제 브로커의 반올림 방식, 계좌 할인, 향후 요율 변경에
+따라 달라질 수 있다. TAF는 Toss의 추가 비용으로 가정하지 않고 설정으로 지정한다.
+환전 비용과 연간 양도소득세는 주문별 비용에 포함하지 않는다.
 """
 from __future__ import annotations
 
@@ -57,10 +57,10 @@ class FeeSchedule:
         return notional - self.charge("sell", notional, qty)
 
     def exit_levels(self, entry_price: float, qty: int, entry_fee: float) -> tuple[float, float]:
-        """Bid triggers, with fees and modeled adverse sell slippage deducted.
+        """수수료와 불리한 매도 슬리피지 추정치를 차감한 매수호가 기준 발동 가격.
 
-        A trigger is not a guaranteed execution price: gaps/halts can exceed the
-        stop budget. The net thresholds are computed from actual filled costs.
+        발동 가격은 보장된 체결 가격이 아니다. 갭·거래 정지로 손절 예산을
+        초과할 수 있다. 순손익 기준값은 실제 체결 비용으로 계산한다.
         """
         s = self.settings
         if s.exit_price_policy == "gross":
@@ -81,13 +81,13 @@ class FeeSchedule:
                     low = mid
                 else:
                     high = mid
-            # Net loss may trigger earlier, net profit only after costs are met.
+            # 순손실 조건은 더 일찍 발동할 수 있으며 순이익 조건은 비용을 충당한 후에만 발동한다.
             return float(_money(Decimal(str(high))))
 
         return solve(basis * (1 - s.stop_pct)), solve(basis * (1 + s.take_profit_pct))
 
     def breakeven_bid(self, entry_price: float, qty: int, entry_fee: float | None = None) -> float:
-        """Smallest cent bid whose estimated liquidation covers entry cost."""
+        """청산 예상 금액으로 진입 비용을 충당할 수 있는 최소 센트 단위 매수호가."""
         if (not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0
                 or not math.isfinite(entry_price) or entry_price <= 0
                 or (entry_fee is not None and (not math.isfinite(entry_fee) or entry_fee < 0))):

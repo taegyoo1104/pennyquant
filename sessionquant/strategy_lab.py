@@ -1,4 +1,4 @@
-"""Deterministic acceptance demonstration, using the same Paper engine as live inputs."""
+"""실시간 입력과 같은 모의매매 엔진으로 실행하는 결정적 인수 검증 예제."""
 import json
 from datetime import timedelta
 from pathlib import Path
@@ -12,7 +12,7 @@ from .session_engine import SessionEngine
 
 
 class FixtureNews:
-    """An explicit simulated LLM result, not a hidden API call or real news claim."""
+    """명시적으로 만든 모의 LLM 결과이며 숨겨진 API 호출이나 실제 뉴스 주장이 아니다."""
     def __init__(self, available):
         self.available=available
 
@@ -40,7 +40,7 @@ def demonstrate(out):
         raise ValueError('새 출력 폴더를 지정하세요. 기존 실행 자료는 덮어쓰지 않습니다.')
     out.mkdir(parents=True)
     rows,opened=synthetic_tape()
-    # RVOL is not a required input to the simplified strategy.
+    # 단순화된 전략에서 RVOL은 필수 입력이 아니다.
     rows=[r for r in rows if r['kind']!='rvol']
     entry=opened+timedelta(minutes=75,seconds=1)
     universe=UniverseStore(out/'universe.json')

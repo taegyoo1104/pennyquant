@@ -1,5 +1,5 @@
-# Temporary override ONLY for purging existing binary logs with the app stopped.
-# Start with: docker compose -f deploy/gcp/compose.yaml -f deploy/gcp/compose.maintenance.yaml up -d db
+# 앱이 중지된 상태에서 기존 바이너리 로그를 삭제할 때만 사용하는 임시 재정의다.
+# 시작 명령: docker compose -f deploy/gcp/compose.yaml -f deploy/gcp/compose.maintenance.yaml up -d db
 services:
   db:
     command: ["--log-bin=binlog", "--binlog-expire-logs-seconds=0", "--max-allowed-packet=64M", "--innodb-buffer-pool-size=128M", "--max-connections=30", "--performance-schema=OFF"]

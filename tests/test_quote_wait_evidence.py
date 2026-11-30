@@ -38,7 +38,7 @@ def test_guard_evidence_identifies_failed_branch_without_changing_book(fault):
     assert evidence['engine_quote_at']==(known['AAPL'].timestamp.isoformat() if known else None)
     assert evidence['max_age_seconds']==10
     assert feed._quotes==cached
-    # Caller mutations cannot change the cached guard evidence.
+    # 호출자의 변경으로 캐시된 보호 검사 근거가 바뀌어서는 안 된다.
     evidence['reason']='changed'
     assert delivery.entry_evidence('AAPL')['reason']==fault
 

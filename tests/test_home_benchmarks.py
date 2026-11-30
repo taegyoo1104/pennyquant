@@ -1,4 +1,4 @@
-"""Reference-only prices, daily colors and charts must preserve missing evidence."""
+"""참고 전용 가격, 일별 색상, 차트는 근거의 누락 상태를 그대로 유지해야 한다."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -43,7 +43,7 @@ def test_daily_change_uses_previous_close_not_the_intraday_line_slope(tmp_path,p
     original=deepcopy(view)
     cards=benchmark_cards(view,NOW)
     assert all(c['tone']==tone and c['change']==change for c in cards)
-    # The minute line rises even when the price is below yesterday's close.
+    # 가격이 전일 종가보다 낮아도 분봉 선은 상승한다.
     assert cards[0]['points'][0][1] < cards[0]['points'][-1][1]
     assert view==original
 
@@ -194,7 +194,7 @@ async def test_soxx_is_optional_display_only_and_preserves_legacy_risk_scope(tmp
         config = load_session_config('config/sessionquant.'+profile+'.example.yaml')
         assert config.market_reference['symbols'] == symbols
         assert not config.market_filter_enabled
-    assert 'SOXX' in REFERENCE_SYMBOLS  # Never a stock trading candidate.
+    assert 'SOXX' in REFERENCE_SYMBOLS  # 주식 매매 후보로 취급하지 않는다.
     assert 'SOXX' not in reference_settings({})['symbols']
     monitor = MarketReferenceMonitor(repo,clock=lambda:NOW,symbols=symbols,display_only=True,calls_per_cycle=2)
     async def read(stream,symbol):

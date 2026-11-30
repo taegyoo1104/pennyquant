@@ -41,10 +41,10 @@ def technical_signal(symbol: str, strategy: str, data: Indicators, regime: str, 
                      *, allow_neutral: bool = False, max_chase_atr: float = 2.0,
                      opening_range_minutes: int = 15,
                      diagnostics: list[str] | None = None) -> TechnicalSignal | None:
-    """Evaluate the unchanged entry rules and optionally explain missing conditions.
+    """기존 진입 규칙을 그대로 평가하고 필요하면 부족한 조건을 설명한다.
 
-    Diagnostics describe strategy conditions only; eligibility and order/risk gates
-    belong to their callers. A supplied list is appended to, never used as input.
+    진단은 전략 조건만 설명하며 종목 자격과 주문/위험 제한은 호출자가 처리한다.
+    전달받은 목록에는 결과를 추가하기만 하며 입력으로 사용하지 않는다.
     """
     def reject(code):
         if diagnostics is not None:

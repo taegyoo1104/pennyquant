@@ -53,9 +53,9 @@ def queue(repo, clock):
 @pytest.mark.parametrize('now,phase', [
     (PRE, 'PREMARKET'), (OPEN, 'REGULAR'), (OPEN+timedelta(hours=6,minutes=30), 'CLOSED'),
     (datetime(2026,11,21,16,tzinfo=timezone.utc), 'CLOSED'),
-    (datetime(2026,11,26,16,tzinfo=timezone.utc), 'CLOSED'),  # Thanksgiving
-    (datetime(2026,11,27,18,tzinfo=timezone.utc), 'CLOSED'),  # early close
-    (datetime(2026,7,6,13,30,tzinfo=timezone.utc), 'REGULAR'),  # daylight saving
+    (datetime(2026,11,26,16,tzinfo=timezone.utc), 'CLOSED'),  # 추수감사절
+    (datetime(2026,11,27,18,tzinfo=timezone.utc), 'CLOSED'),  # 조기 폐장
+    (datetime(2026,7,6,13,30,tzinfo=timezone.utc), 'REGULAR'),  # 서머타임
 ])
 def test_exchange_clock(now, phase):
     assert session_phase(now) == phase
@@ -73,7 +73,7 @@ async def test_premarket_persists_then_open_drains_without_new_collection(repo):
     assert calls==[('alpaca:1',OPEN)]
     assert restored.snapshot()['pending']==0
     enqueue(restored,repo,event(),OPEN)
-    assert restored.snapshot()['pending']==0  # finished identities survive restart
+    assert restored.snapshot()['pending']==0  # 완료된 식별 정보는 재시작 후에도 유지된다.
 
 
 async def test_batch_priority_newest_and_persisted_cadence(repo):

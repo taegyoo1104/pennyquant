@@ -103,7 +103,7 @@ def test_compact_engine_frame_survives_size_gate_and_keeps_primary_news(tmp_path
             universe.refresh(['AAPL'], source='SYNTHETIC_FIXTURE', observed_at=opening-timedelta(days=1))
             engine = SessionEngine(repo, universe, synthetic=True, record_inputs=True,
                                    auxiliary_storage=asdict(StoragePolicy(mode=mode)))
-            # Same neutral decision and huge evidence in both modes.
+            # 두 모드에서 동일한 중립 결정과 대용량 근거를 사용한다.
             engine.risk_provider = SimpleNamespace(risk_context=lambda *a, **k: {
                 'status': 'AVAILABLE', 'block_entries': False, 'major_adverse': False,
                 'blackout': False, 'reasons': []}, recorded_evidence=lambda *a: evidence)

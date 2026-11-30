@@ -279,8 +279,8 @@ async def test_returning_to_saved_facts_clears_failed_refresh_without_another_ca
         failed=await StrategyExplainer(repo,analyzer,config).refresh(changed,clock[0])
         assert failed['status']=='BUDGET_BLOCKED'
         schedule=deepcopy(repo.get_control(STATE))
-        # Restoring already paid-for content also works inside the retry interval
-        # and after exhausting the local attempt count. It retains its source time.
+        # 이미 비용을 지불한 콘텐츠는 재시도 간격 안에서도, 로컬 시도 횟수를 모두 소진한
+        # 뒤에도 복원할 수 있다. 원본 시각은 그대로 보존한다.
         clock[0]+=timedelta(seconds=1)
         restored=await StrategyExplainer(repo,analyzer,config).refresh(data,clock[0])
         assert restored==first and repo.get_control(VIEW)==first

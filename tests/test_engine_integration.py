@@ -28,7 +28,7 @@ def test_synthetic_end_to_end_all_strategies_and_report(tmp_path):
         assert metrics["fees"] > 0
         assert metrics["cash"] >= 0
         assert metrics["validation"]["trades"] > 0
-    # Invented paths deliberately cover winning and losing strategies.
+    # 합성 경로는 의도적으로 수익과 손실 전략을 모두 다룬다.
     assert any(m["net_pnl"] < 0 for m in report["strategies"].values())
     assert any(m["net_pnl"] > 0 for m in report["strategies"].values())
     write_report(report, tmp_path / "report.json")
@@ -37,7 +37,7 @@ def test_synthetic_end_to_end_all_strategies_and_report(tmp_path):
 
 
 def test_news_received_late_cannot_create_historical_entries():
-    events = demo_events()[:81]  # one session
+    events = demo_events()[:81]  # 한 세션
     news = events[0]
     late = replace(news.data, received_at=events[-1].available_at + timedelta(seconds=1))
     from sessionquant.events import Event

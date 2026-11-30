@@ -1,4 +1,4 @@
-"""Unified candidate/evidence UI never invents account readiness or clears a loss latch."""
+"""통합 후보/근거 UI는 계좌 준비 상태를 임의로 만들거나 손실 잠금을 해제하지 않는다."""
 from __future__ import annotations
 
 from dataclasses import asdict

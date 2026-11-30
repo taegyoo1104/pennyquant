@@ -1,4 +1,4 @@
-"""Keep collection targets stable without carrying stale evidence into trading."""
+"""오래된 근거를 매매에 사용하지 않으면서 수집 대상을 안정적으로 유지한다."""
 from copy import deepcopy
 from datetime import timedelta
 

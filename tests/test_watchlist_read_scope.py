@@ -1,4 +1,4 @@
-"""Bound repeated cap reads without persisting freshness or operator controls."""
+"""최신성이나 운영자 제어를 영속 저장하지 않고 반복되는 시총 조회를 제한한다."""
 from contextlib import nullcontext
 from copy import deepcopy
 from datetime import timedelta
@@ -59,7 +59,7 @@ async def test_scope_exits_on_error_and_next_scope_sees_external_updates(tmp_pat
                 initial = manager.store.status(NOW, allow_synthetic=True)
                 repo.set_control(ATTEMPT, {'message': 'new refresh'})
                 repo.set_control('manual_halt', True)
-                # Trading controls are never part of the cap cache.
+                # 거래 제어는 시총 캐시에 포함하지 않는다.
                 assert repo.get_control('manual_halt') is True
                 assert manager.store.status(NOW, allow_synthetic=True) == initial
                 raise RuntimeError('abort')

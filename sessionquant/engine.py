@@ -1,4 +1,4 @@
-"""Receipt-ordered strategy engine with injected paper or broker execution."""
+"""모의매매 또는 브로커 실행기를 주입받아 수신 순서로 처리하는 전략 엔진."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -62,7 +62,7 @@ class EventEngine:
             for raw in context.get("news", []):
                 item = parse_event({"kind": "news", "data": raw}).data
                 self._remember_news(item)
-            # Quote ticks may be newer than the last scanner snapshot.
+            # 호가 틱은 마지막 탐색 스냅샷보다 최신일 수 있다.
             from .events import parse_quote
             for symbol, raw in state.get("latest_quotes", {}).items():
                 self.quotes[symbol] = parse_quote(raw)
@@ -83,12 +83,11 @@ class EventEngine:
                     and broker.reconciled and not broker.halt_reasons and not self.manager.halt_reasons)
 
     def register_analysis(self, analysis, *, now: datetime | None = None) -> None:
-        """Make completed analysis available without backdating provider receipts.
+        """공급자 수신 시각을 과거로 바꾸지 않고 완료된 분석을 사용 가능하게 한다.
 
-        News arrives before an asynchronous LLM result. Registering its original
-        event is independent of the market event cursor, and the news gate checks
-        analysis completion before allowing a subsequent strategy observation.
-        """
+        뉴스는 비동기 LLM 결과보다 먼저 도착한다. 원본 뉴스 이벤트 등록은
+        시장 이벤트 커서와 독립적이며, 뉴스 조건 검사는 분석 완료 여부를
+        확인한 뒤 후속 전략 관측을 허용한다."""
         payload = analysis.to_dict()
         payload["id"] = payload.get("analysis_id") or f"{analysis.event.id}:{analysis.ticker}"
         event = analysis.event
@@ -100,8 +99,8 @@ class EventEngine:
         analysis_key = f"{event.id}:{ticker}"
         previous_analysis = self.analyses.get(analysis_key)
         if previous_analysis and previous_analysis.get("analysis_id") == payload.get("analysis_id"):
-            # Identical repeated observations must not postpone the first real
-            # availability of a fact that is already known to this engine.
+            # 동일한 관측이 반복되어도 엔진이 이미 아는 사실의
+            # 최초 실제 사용 가능 시각을 늦추지 않는다.
             payload = previous_analysis
         self.analyses[analysis_key] = payload
         self._remember_news(event)
@@ -141,18 +140,17 @@ class EventEngine:
         self.persist()
 
     def _remember_news(self, event: NewsEvent) -> None:
-        # Preserve first actual observation for unchanged content. A re-poll must
-        # neither duplicate its full body in the active snapshot nor freshen it.
+        # 내용이 같으면 최초 실제 관측 시각을 보존한다. 재조회로
+        # 활성 스냅샷에 본문을 중복 저장하거나 시각을 최신으로 바꾸지 않는다.
         identity = f"{event.id}:{event_digest(event, '')}"
         self.news.setdefault(identity, event)
 
     def _prune_news_context(self, now: datetime) -> None:
-        """Bound active context by time; historical journals are never deleted.
+        """활성 문맥의 범위를 시간으로 제한하며 과거 장부는 삭제하지 않는다.
 
-        Keep at least 48 hours and the full configured hazard/catalyst horizon.
-        A hard row cap could silently erase a still-actionable adverse event for
-        a held symbol, so stale publication time is the only eviction criterion.
-        """
+        최소 48시간과 설정된 위험·촉매 관찰 기간 전체를 보존한다.
+        고정 행 수 제한은 보유 종목에 여전히 유효한 악재를 누락할 수 있으므로
+        오래된 발행 시각만 제거 기준으로 사용한다."""
         horizon = max(48.0, self.settings.max_news_age_hours, self.settings.primary_news_max_age_hours)
         cutoff = utc(now) - timedelta(hours=horizon)
         self.news = {key: event for key, event in self.news.items() if utc(event.published_at) >= cutoff}
@@ -172,7 +170,7 @@ class EventEngine:
         self.analyses = retained_analyses
 
     def _request_adverse_news_exit(self, analysis, now: datetime) -> bool:
-        """A verified fact can invalidate a holding before its price stop."""
+        """확인된 사실로 인해 가격 손절 전에 보유 근거가 무효화될 수 있다."""
         event = analysis.event
         if (not self.settings.early_exit_enabled or analysis.ticker not in self.manager.account.positions
                 or analysis.sentiment != "NEGATIVE" or analysis.requires_verification is not False
@@ -203,7 +201,7 @@ class EventEngine:
         return requested
 
     def apply_runtime_controls(self, now: datetime) -> None:
-        """Apply an idle stop before broker dispatch, even without a new tick."""
+        """새 틱이 없어도 브로커로 전달하기 전에 유휴 중지 처리를 적용한다."""
         now = utc(now)
         if self.repository and self.repository.get_control("manual_halt", False):
             self.manager.halt("manual")
@@ -254,7 +252,7 @@ class EventEngine:
         elif event.kind == "bar":
             assert isinstance(data, Bar)
             history = self.bars.setdefault(data.symbol, [])
-            # Ignore duplicated/revised bars; never trade twice on the same close.
+            # 중복·수정된 봉은 무시하고 같은 종가로 두 번 매매하지 않는다.
             if history and data.timestamp <= history[-1].timestamp:
                 return
             history.append(data)
@@ -295,8 +293,8 @@ class EventEngine:
         self.persist()
 
     def _on_quote(self, quote: Quote, now: datetime):
-        # All held positions need fresh marks before another entry can fill.
-        # Checking only this tick misses a stale holding in a five-symbol book.
+        # 추가 진입을 체결하기 전에 모든 보유 종목의 평가 가격이 최신이어야 한다.
+        # 현재 틱만 검사하면 5종목 장부에서 오래된 가격의 보유 종목을 놓칠 수 있다.
         def fresh(value: Quote) -> bool:
             return (utc(value.timestamp) <= utc(value.received_at) <= now
                     and (now - utc(value.timestamp)).total_seconds() <= self.settings.max_quote_age_seconds

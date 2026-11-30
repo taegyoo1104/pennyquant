@@ -1,4 +1,4 @@
-"""Running image identity must not follow mutable checkout/env/DB state."""
+"""실행 중인 이미지의 식별 정보는 변경 가능한 체크아웃/환경/DB 상태를 따라 바뀌어서는 안 된다."""
 from datetime import datetime, timezone
 import json
 import importlib.util
@@ -40,7 +40,7 @@ def test_baked_revision_ignores_environment_and_current_checkout(tmp_path, monke
     assert build_info.read_build_info() == baked
     display = version_summary(baked)
     assert display['revision'] == SHA and display['revision_label'] == '실행 코드'
-    assert display['built_at'] == '2026-11-20 14:30:00 KST'
+    assert display['built_at'] == '2026-11-20 14:30 KST'
     assert display['revision_url'].endswith('/commit/'+SHA)
 
 
@@ -97,7 +97,7 @@ def test_settings_version_remains_visible_when_database_read_fails(monkeypatch, 
 
 
 def test_baked_manifest_is_packaged_and_read_from_installed_code_outside_checkout(tmp_path):
-    """Exercise packaging instead of merely checking a package-data string."""
+    """package-data 문자열만 확인하지 않고 실제 패키징을 검증한다."""
     source = tmp_path/'source'
     package = source/'sessionquant'
     package.mkdir(parents=True)
@@ -108,8 +108,8 @@ def test_baked_manifest_is_packaged_and_read_from_installed_code_outside_checkou
     build_info.write_build_info(package/'_build_info.json', project_file=source/'pyproject.toml',
         source='reviewed_archive', revision=SHA, now=NOW)
     wheels = tmp_path/'wheels'
-    # uv-created test environments may omit packaging tools even when their base
-    # Python has them. Building a local wheel installs nothing into either one.
+    # uv로 만든 테스트 환경에는 기반 Python에 있는 패키징 도구가
+    # 없을 수 있다. 로컬 wheel 빌드는 어느 환경에도 패키지를 설치하지 않는다.
     builder = sys.executable if all(importlib.util.find_spec(name) for name in ('pip', 'setuptools', 'wheel')) else sys._base_executable
     probe = subprocess.run([builder, '-c', 'import importlib.util; import sys; sys.exit(not all(importlib.util.find_spec(n) for n in ("pip","setuptools","wheel")))'],
         capture_output=True, timeout=10)

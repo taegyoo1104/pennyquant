@@ -1,4 +1,4 @@
-"""Bounded, asynchronous explanations of recorded facts; never an order input."""
+"""기록된 사실의 설명을 보관량을 제한해 비동기로 생성한다. 주문 입력으로 사용하지 않는다."""
 from dataclasses import dataclass
 from datetime import timedelta
 import json
@@ -59,7 +59,7 @@ class ExplanationSettings:
 
 
 def snapshot(engine, news, now):
-    """Read already available bounded inputs, without querying full history tables."""
+    """전체 이력 테이블을 조회하지 않고 이미 준비된 제한된 입력만 읽는다."""
     now=utc(now)
     frame=engine.selection_frame or {}
     strategy=[]
@@ -99,7 +99,7 @@ def snapshot(engine, news, now):
 
 
 def fingerprint(data):
-    # A price timestamp alone must not trigger another paid explanation.
+    # 가격 시각만 바뀌었다는 이유로 유료 설명을 다시 요청하지 않는다.
     stable=json.loads(json.dumps(jsonable(data)))
     stable.pop('as_of',None)
     for row in stable['strategy']:row.pop('evaluated_at',None)
@@ -127,8 +127,8 @@ class StrategyExplainer:
         self.state=repo.get_control(STATE,{})
 
     def _publish(self, result):
-        # Keep one successful explanation, with its own facts/time, across failed
-        # refreshes and process restarts. Never retain a recursive history.
+        # 갱신 실패와 프로세스 재시작에도 성공한 설명 하나와 그 근거·시각을
+        # 유지한다. 이전 기록을 재귀적으로 포함하는 이력은 보관하지 않는다.
         if result['status'] != 'SUCCEEDED':
             previous = self.repo.get_control(VIEW, {}) or {}
             saved = previous if previous.get('status') == 'SUCCEEDED' else previous.get('last_success', {})
@@ -138,7 +138,7 @@ class StrategyExplainer:
         return result
 
     def _publish_session_wait(self, now, bounds):
-        """Explain a scheduled pause without retrying AI or renewing an old failure."""
+        """AI 재시도나 이전 실패 시각 갱신 없이 예정된 일시 중지를 설명한다."""
         status = 'PREOPEN' if bounds and now < bounds[0] else 'POSTCLOSE' if bounds else 'SESSION_WAIT'
         opens_at = bounds[0].isoformat() if bounds else None
         previous = self.repo.get_control(VIEW, {}) or {}
@@ -162,9 +162,9 @@ class StrategyExplainer:
                 self._publish_session_wait(now, bounds)
                 return None
         key=fingerprint(data);state=self.state
-        # The schedule marker can survive an interrupted view write. Reuse only
-        # persisted content, and clear a later failed refresh when facts return
-        # to the last successful snapshot without spending another attempt.
+        # 화면 저장이 중단되어도 예약 표시는 남을 수 있다. 저장된 내용만
+        # 재사용하며, 근거가 마지막 성공 스냅샷과 같아지면 추가 시도 없이
+        # 그 이후에 발생한 갱신 실패 상태를 지운다.
         previous=self.repo.get_control(VIEW,{}) or {}
         saved=previous if previous.get('status')=='SUCCEEDED' else previous.get('last_success',{}) or {}
         if saved.get('status')=='SUCCEEDED' and saved.get('input_hash')==key:

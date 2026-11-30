@@ -1,4 +1,4 @@
-"""Cloud Shell access is exercised with local processes and loopback HTTP only."""
+"""Cloud Shell 접근은 로컬 프로세스와 루프백 HTTP만 사용해 검증한다."""
 from contextlib import contextmanager
 import importlib.util
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -211,7 +211,7 @@ while not Path({str(port_file)!r}).exists():time.sleep(.01)
             deadline = time.monotonic()+4
             while process.poll() is None and time.monotonic()<deadline:time.sleep(.01)
             assert process.poll() == 0
-            # WNOWAIT has not reaped the leader; its PGID cannot be recycled.
+            # WNOWAIT로 리더 프로세스의 종료 상태를 수거하지 않았으므로 PGID는 재사용될 수 없다.
             assert Path(f'/proc/{process.process.pid}').exists()
             owned = int(port_file.read_text())
             with socket.create_connection(('127.0.0.1', owned), timeout=1):pass

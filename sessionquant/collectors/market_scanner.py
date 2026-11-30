@@ -1,8 +1,8 @@
-"""Observe market-wide rankings without inventing tradability or RVOL.
+"""거래 가능 여부나 RVOL을 지어내지 않고 시장 전체 순위를 관측한다.
 
-Ranking turnover is consolidated as documented for MARKET_/TOP_ rankings. A
-short-window candle-volume ratio is a different measure and is never supplied
-to the trading scanner as its same-time historical relative volume.
+순위 거래대금은 MARKET_/TOP_ 순위 문서에 명시된 통합 기준을 따른다.
+짧은 구간의 봉 거래량 비율은 별도 지표이며 매매 스캐너에
+과거 동일 시간대 대비 상대 거래량으로 제공하지 않는다.
 """
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ def parse_rankings(payload, ranking_type: str, received_at: datetime, config: Pi
             volume = _number(item["tradingVolume"], minimum=0)
             amount = _number(item["tradingAmount"], minimum=0)
         except (ValueError, TypeError, KeyError):
-            continue  # Retain independently valid rows; never guess malformed numbers.
+            continue  # 개별적으로 유효한 행은 유지하며 잘못된 숫자를 추측하지 않는다.
         triggers = []
         if change is not None and change >= config.min_abs_change:
             triggers.append("price_rise")
@@ -96,7 +96,7 @@ def parse_rankings(payload, ranking_type: str, received_at: datetime, config: Pi
 
 
 def candle_observation(bars: list[Bar], config: PipelineConfig) -> dict:
-    """Use only contiguous completed same-session bars; no zero-fill or RVOL claim."""
+    """같은 세션의 연속된 완료 봉만 사용하며 0으로 채우거나 RVOL이라고 주장하지 않는다."""
     if len(bars) < 6:
         return {"short_volume_ratio": None, "volume_spike": False}
     bars = sorted(bars, key=lambda bar: bar.timestamp)[-6:]
@@ -122,8 +122,8 @@ class MarketScanner:
         merged: dict[str, Candidate] = {}
         for ranking_type in self.config.ranking_types:
             payload = await self.client.rankings(ranking_type=ranking_type, count=self.config.ranking_count)
-            # A provider may update its ranking after the request began. Receipt
-            # time is captured after the response, not at cycle startup.
+            # 공급자는 요청이 시작된 뒤 순위를 갱신할 수 있다. 수신
+            # 시각은 주기 시작 시점이 아닌 응답 이후에 기록한다.
             received_at = utc(self.clock())
             for candidate in parse_rankings(payload, ranking_type, received_at, self.config):
                 previous = merged.get(candidate.symbol)

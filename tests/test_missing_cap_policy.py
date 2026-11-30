@@ -1,4 +1,4 @@
-"""Missing market caps narrow the scope; they never certify the full-universe rank."""
+"""시가총액이 누락되면 범위를 좁히며 전체 유니버스의 순위를 확정하지 않는다."""
 from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta

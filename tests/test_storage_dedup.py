@@ -1,4 +1,4 @@
-"""Storage identities deduplicate refreshes without changing event availability."""
+"""저장 식별자는 이벤트의 이용 가능 시각을 바꾸지 않고 갱신의 중복을 제거한다."""
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -103,7 +103,7 @@ def test_register_only_pipeline_prunes_inactive_context_but_keeps_archive_and_kn
         engine.register_analysis(result(event("new")), now=NOW)
         assert {item.id for item in engine.news.values()} == {"rss:hazard", "rss:new"}
         assert {value["news_id"] for value in engine.analyses.values()} == {"rss:hazard", "rss:new"}
-        assert len(repo.all("news_analysis")) == 3  # Historical journal is retained.
+        assert len(repo.all("news_analysis")) == 3  # 과거 원장은 보존한다.
         assert len(repo.get_control("engine_context")["news"]) == 2
         assert positive_event(list(engine.news.values()), "TEST", NOW, engine.settings, engine.analyses) is None
     finally:

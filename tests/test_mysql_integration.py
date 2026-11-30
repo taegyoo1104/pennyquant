@@ -1,7 +1,7 @@
-"""Opt-in tests against an actual MySQL 8 server, with isolated namespaces.
+"""격리된 네임스페이스로 실제 MySQL 8 서버를 대상으로 명시적으로 활성화하는 테스트다.
 
-Set PQ_TEST_MYSQL=1 and PQ_MYSQL_* connection variables. Every test uses a
-random namespace and removes only its own rows. No tables or schemas are dropped.
+PQ_TEST_MYSQL=1과 PQ_MYSQL_* 연결 변수를 설정한다. 각 테스트는 무작위
+네임스페이스를 사용하며 자신의 행만 삭제한다. 테이블이나 스키마는 삭제하지 않는다.
 """
 from __future__ import annotations
 
@@ -14,6 +14,169 @@ from uuid import uuid4
 import pytest
 
 pytestmark = pytest.mark.skipif(os.getenv("PQ_TEST_MYSQL") != "1", reason="requires opt-in real MySQL 8")
+
+
+def test_mysql_dashboard_query_deadline_and_order_reason_projection(mysql_repositories):
+    from sessionquant.database.dashboard_read import read_budget
+    from sessionquant.database.mysql_repository import MySQLRepositoryError
+    import json
+    repo, other = mysql_repositories(), mysql_repositories()
+    key = 'order-"quoted"-\\-apostrophe\''
+    order = {'intent': {'client_id': key, 'symbol': 'AAPL', 'side': 'sell', 'reason': 'stop_loss'},
+             'unused': 'x' * 1_000_000}
+    repo.import_record('orders', order, key)
+    repo.save_state({'broker': {'orders': {key: order}}})
+    other.import_record('orders', {**order, 'intent': {**order['intent'], 'reason': 'PRIVATE'}}, key)
+    with read_budget(repo):
+        for recovery_state in (False, True):
+            rows = repo.load_dashboard_orders([key], recovery_state=recovery_state)
+            assert rows[key]['intent'] == order['intent']
+            assert len(json.dumps(rows)) < 300
+    with pytest.raises(MySQLRepositoryError) as error:
+        with read_budget(repo, seconds=0.1):
+            repo._execute('SELECT SUM(SLEEP(1)) FROM pq_orders WHERE namespace=%s', (repo.namespace,), fetch='one')
+    assert error.value.code == 3024
+    assert repo._execute('SELECT 1', fetch='one') == (1,)
+
+
+def test_mysql_dashboard_detail_exact_lookup_bounds_source_and_projection(mysql_repositories, monkeypatch):
+    from hashlib import sha256
+    import json
+    from sessionquant.dashboard import detail_read
+    from sessionquant.database.dashboard_read import read_budget
+    repo, other = mysql_repositories(), mysql_repositories()
+    key = 'toss:1m:raw:AAPL:2026-11-25'
+    source = {'id': key, 'symbol': 'AAPL', 'session': '2026-11-25',
+              'bars': [{'timestamp': '2026-11-25T14:31:00+00:00', 'close': '100'}],
+              'unused': 'x' * 500_000}
+    repo.import_record('market_history_sessions', source, key)
+    other.import_record('market_history_sessions', {**source, 'symbol': 'PRIVATE'}, key)
+    with read_budget(repo):
+        found = detail_read.exact_record(repo, 'market_history_sessions', key)
+        assert found['symbol'] == 'AAPL' and found['bars'] == source['bars']
+        assert len(json.dumps(found)) < 300 and 'unused' not in found
+        assert detail_read.exact_record(repo, 'market_history_sessions', key + '-absent') is None
+        plan = repo._execute('EXPLAIN SELECT payload FROM pq_market_history_sessions '
+            'WHERE namespace=%s AND record_hash=%s LIMIT 1',
+            (repo.namespace, sha256(key.encode()).digest()), fetch='one')
+        assert plan[6] == 'uq_namespace_record'
+        monkeypatch.setattr(detail_read, 'decode', lambda *args: pytest.fail('큰 원본을 해석하려 했습니다.'))
+        with pytest.raises(detail_read.DetailTooLarge):
+            detail_read.exact_record(repo, 'market_history_sessions', key, max_bytes=1000)
+
+
+def test_mysql_explicit_projection_preparation_preserves_sources_and_reuses_proof(mysql_repositories, monkeypatch):
+    from test_projection_preparation import prep, NOW
+    from sessionquant.database import pipeline_summary as pipeline, llm_attempt_index as llm
+    repo = mysql_repositories(environment='PAPER_LOCAL')
+    repo.set_control('trade_control_state', {'mode': 'paper', 'running': False, 'status': 'OFFLINE', 'armed': False})
+    repo.save_state({'environment': 'PAPER_LOCAL', 'broker': {'positions': {}, 'orders': {}, 'exit_intents': {}}})
+    repo.record('pipeline_status', {'id': 'old', 'status': 'READY', 'items': [{'body': 'x' * 1500000}]})
+    for index in range(3):
+        repo.record('llm_calls', {'id': str(index), 'network_attempted': index == 1})
+    sources = {kind: repo.all(kind) for kind in ('pipeline_status', 'llm_calls')}
+    for table in (pipeline.TABLE, llm.TABLE):
+        repo._execute(f'DELETE FROM {table} WHERE namespace=%s', (repo.namespace,))
+    result = prep.prepare(repo, now=NOW, bounds=())
+    assert result['status'] == 'COMPLETE'
+    assert result['pipeline']['backfilled'] == 1 and result['llm']['backfilled'] == 3
+    assert repo.recent_pipeline_summary() == [{'id': 'old', 'status': 'READY', 'items_count': 1}]
+    assert [row['id'] for row in repo.recent_llm_attempts()] == ['1']
+    assert {kind: repo.all(kind) for kind in sources} == sources
+    def unnecessary(*args, **kwargs):
+        raise AssertionError('a valid coverage proof must skip LLM backfill')
+    monkeypatch.setattr(llm, 'backfill_page', unnecessary)
+    again = prep.prepare(repo, now=NOW, bounds=())
+    assert again['status'] == 'COMPLETE' and again['llm']['reused_proof']
+    assert again['pipeline']['backfilled'] == 0
+
+
+def test_mysql_pipeline_backfill_rejects_foreign_namespace_and_reads_only_missing_rows(mysql_repositories):
+    from sessionquant.database import pipeline_summary as pipeline
+    repo, other = mysql_repositories(), mysql_repositories()
+    repo.record('pipeline_status', {'id': 'own', 'status': 'READY'})
+    other.record('pipeline_status', {'id': 'other', 'status': 'PRIVATE'})
+    key = repo._execute('SELECT seq FROM pq_pipeline_status WHERE namespace=%s', (repo.namespace,), fetch='one')[0]
+    foreign = repo._execute('SELECT seq FROM pq_pipeline_status WHERE namespace=%s', (other.namespace,), fetch='one')[0]
+    assert pipeline.backfill_page(repo, [key, foreign]) == 0
+    repo._execute(f'DELETE FROM {pipeline.TABLE} WHERE namespace=%s', (repo.namespace,))
+    assert pipeline.backfill_page(repo, [key, foreign]) == 1
+    assert repo.recent_pipeline_summary() == [{'id': 'own', 'status': 'READY'}]
+
+
+def test_mysql_pipeline_materialized_summary_preserves_large_payloads_and_old_writers(mysql_repositories, monkeypatch):
+    import json
+    from sessionquant.database import pipeline_summary as cached
+    from sessionquant.database.mysql_repository import MySQLRepository
+    from sessionquant.database.pipeline_projection import expression, summary
+    from test_pipeline_projection import assert_projection
+
+    repo = mysql_repositories()
+    assert cached.available(repo), 'integration fixture must enable summary triggers'
+    repo._execute('INSERT INTO pq_pipeline_status(namespace,payload,captured_at) VALUES(%s,%s,CURRENT_TIMESTAMP(6))',
+                  (repo.namespace, json.dumps({'id': 'raw-insert', 'approved': False})))
+    assert repo.recent_pipeline_summary(1) == [{'id': 'raw-insert', 'approved': False}]
+    repo._execute('DELETE FROM pq_pipeline_status WHERE namespace=%s', (repo.namespace,))
+    assert_projection(repo)
+    repo.record('pipeline_status', {'id': 'large', 'kind': 'legacy', 'reason': '한' * 1000,
+        'approved': False, 'included_count': 0, 'status': None, 'items': [{'body': 'x' * 2200000}]})
+    expected = summary(repo._execute(f"SELECT {expression('mysql')} FROM pq_pipeline_status "
+        'WHERE namespace=%s ORDER BY seq DESC LIMIT 1', (repo.namespace,), fetch='one')[0])
+    seq, stamp = repo._execute('SELECT seq,updated_at FROM pq_pipeline_status WHERE namespace=%s '
+        'ORDER BY seq DESC LIMIT 1', (repo.namespace,), fetch='one')
+    other = mysql_repositories()
+    other.record('pipeline_status', {'id': 'private', 'status': 'other namespace'})
+    reader = MySQLRepository('integration.db', repo.config, initialize=False)
+    try:
+        calls = []
+        execute = reader._execute
+        def tracked(sql, *args, **kwargs):
+            calls.append(sql)
+            return execute(sql, *args, **kwargs)
+        monkeypatch.setattr(reader, '_execute', tracked)
+        assert reader.recent_pipeline_summary(1) == [expected]
+        assert not any('JSON_EXTRACT(' in sql or 'SELECT payload' in sql for sql in calls)
+        # 원시 SQL을 사용하는 기존 쓰기 경로도 updated_at이 바뀌지 않더라도
+        # 같은 트랜잭션 안에서 소규모 요약을 갱신해야 한다.
+        repo._execute("UPDATE pq_pipeline_status SET payload=JSON_SET(payload,'$.status','changed'),updated_at=%s "
+                      'WHERE seq=%s', (stamp, seq))
+        assert reader.recent_pipeline_summary(1)[0]['status'] == 'changed'
+        with pytest.raises(RuntimeError):
+            with repo.transaction():
+                repo._execute("UPDATE pq_pipeline_status SET payload=JSON_SET(payload,'$.status','rollback') WHERE seq=%s", (seq,))
+                assert repo.recent_pipeline_summary(1)[0]['status'] == 'rollback'
+                raise RuntimeError('rollback')
+        assert reader.recent_pipeline_summary(1)[0]['status'] == 'changed'
+        repo.record('pipeline_status', {'id': 'large', 'kind': 'legacy', 'approved': True})
+        assert reader.recent_pipeline_summary(1) == [{'id': 'large', 'kind': 'legacy', 'approved': True}]
+        raw = repo._execute(f'SELECT summary FROM {cached.TABLE} WHERE source_seq=%s', (seq,), fetch='one')[0]
+        assert len(json.dumps(json.loads(raw))) < 5000
+        repo._execute('DELETE FROM pq_pipeline_status WHERE namespace=%s AND seq=%s', (repo.namespace, seq))
+        assert repo._execute(f'SELECT 1 FROM {cached.TABLE} WHERE source_seq=%s', (seq,), fetch='one') is None
+        assert other.recent_pipeline_summary(1)[0]['id'] == 'private'
+    finally:
+        reader.close()
+
+
+def test_mysql_pipeline_missing_stale_and_wrong_version_summaries_use_recent_window(mysql_repositories, monkeypatch):
+    from sessionquant.database import pipeline_summary as cached
+    repo = mysql_repositories()
+    for index in range(6):
+        repo.record('pipeline_status', {'id': str(index), 'approved': bool(index % 2), 'rows': ['x' * 10000]})
+    keys = repo._execute('SELECT seq FROM pq_pipeline_status WHERE namespace=%s ORDER BY seq DESC LIMIT 3',
+                         (repo.namespace,), fetch='all')
+    repo._execute(f'DELETE FROM {cached.TABLE} WHERE source_seq=%s', (keys[0][0],))
+    repo._execute(f'UPDATE {cached.TABLE} SET source_updated_at=source_updated_at-INTERVAL 1 SECOND WHERE source_seq=%s', (keys[1][0],))
+    repo._execute(f'UPDATE {cached.TABLE} SET version=999 WHERE source_seq=%s', (keys[2][0],))
+    execute = repo._execute
+    fallback_ids = []
+    def tracked(sql, params=(), **kwargs):
+        if sql.startswith('SELECT seq,JSON_ARRAY('):
+            fallback_ids.extend(params[1:])
+        return execute(sql, params, **kwargs)
+    monkeypatch.setattr(repo, '_execute', tracked)
+    assert [r['id'] for r in repo.recent_pipeline_summary(3)] == ['3', '4', '5']
+    assert fallback_ids == [row[0] for row in keys]
 
 
 def test_mysql_credit_projection_matches_sqlite_legacy_time_semantics(mysql_repositories,tmp_path):
@@ -854,7 +1017,7 @@ def test_mysql_actual_llm_requests_are_not_hidden_by_prechecks(mysql_repositorie
         for i in range(510):
             repo.record('llm_calls',call(f'skip-{i}','SKIPPED_PRECHECK',network_attempted=False,
                                         llm_call_id=None,recorded_at=NOW.isoformat()))
-    # A string containing "true" is not the verified boolean flag.
+    # "true"를 담은 문자열은 검증된 불리언 플래그가 아니다.
     repo.record('llm_calls',call('string-flag',network_attempted='true'))
     other.record('llm_calls',call('other-account'))
     report=read_news_status(repo,NOW)
@@ -872,12 +1035,12 @@ def test_mysql_actual_llm_requests_are_not_hidden_by_prechecks(mysql_repositorie
     'test_failed_manifest_write_rolls_back_split_checkpoint_and_poison_engine',
 ])
 def test_mysql_split_market_checkpoint_recovery(mysql_repositories, tmp_path, monkeypatch, scenario):
-    """Run the same recovery/rollback contract on real MySQL, not only SQLite."""
+    """SQLite뿐 아니라 실제 MySQL에서도 동일한 복구/롤백 규약을 검증한다."""
     import test_engine_checkpoint_performance as checks
     def repository(*args, **kwargs):
         repo = mysql_repositories()
-        # The shared checks close their repository. Keep it open until the fixture
-        # has deleted its isolated namespace; monkeypatch restores close first.
+        # 공통 검사는 저장소를 닫는다. 픽스처가 격리된 네임스페이스를 삭제할 때까지
+        # 저장소를 열어 두며, monkeypatch가 close를 먼저 복원한다.
         monkeypatch.setattr(repo, 'close', lambda: None)
         return repo
     monkeypatch.setattr(checks, 'Repository', repository)
@@ -889,7 +1052,7 @@ def test_mysql_split_market_checkpoint_recovery(mysql_repositories, tmp_path, mo
 
 
 def test_mysql_wide_json_ordered_reads_avoid_filesort_and_preserve_namespace(mysql_repositories, monkeypatch):
-    """A bad sort plan can exhaust 32KiB; indexed readers must not sort JSON."""
+    """잘못된 정렬 계획은 32KiB를 소진할 수 있으므로 인덱스 기반 조회에서 JSON을 정렬해서는 안 된다."""
     import json
     import pymysql
     repo, other = mysql_repositories(), mysql_repositories()
@@ -900,13 +1063,13 @@ def test_mysql_wide_json_ordered_reads_avoid_filesort_and_preserve_namespace(mys
         other.record('news_analysis', {**row, 'id':'other-'+str(i)})
         other.record('llm_calls', {**row, 'id':'other-'+str(i)})
     repo.record('llm_calls', {'id':'string-flag', 'body':'x'*262144, 'network_attempted':'true'})
-    # In-place updates preserve the original insertion ordering.
+    # 제자리 갱신은 원래 삽입 순서를 유지한다.
     repo.record('news_analysis', {'id':'2', 'body':'y'*262144})
     with repo.db.cursor() as cursor:
         cursor.execute('SET SESSION sort_buffer_size=32768')
         cursor.execute('SET SESSION optimizer_switch="prefer_ordering_index=off"')
-        # Reproduce the JSON/filesort failure independent of optimizer statistics.
-        # The production query's exact old plan requires its own EXPLAIN evidence.
+        # 옵티마이저 통계와 무관하게 JSON/filesort 실패를 재현한다.
+        # 운영 쿼리의 정확한 과거 실행 계획을 확인하려면 별도의 EXPLAIN 근거가 필요하다.
         with pytest.raises(pymysql.MySQLError) as exc:
             cursor.execute('SELECT payload FROM pq_news_analysis IGNORE INDEX (ix_namespace_seq, PRIMARY) '
                            'WHERE namespace=%s ORDER BY seq DESC LIMIT 10000', (repo.namespace,))
@@ -926,7 +1089,7 @@ def test_mysql_wide_json_ordered_reads_avoid_filesort_and_preserve_namespace(mys
     from sessionquant.macro.service import NewsPipeline
     news = NewsPipeline.__new__(NewsPipeline)
     news.repo, news._analyses, news._economic = repo, {}, {}
-    news._restore()  # The same restore path used before the engine/feed starts.
+    news._restore()  # 엔진/피드 시작 전에 사용하는 것과 동일한 복원 경로.
     assert set(news._analyses) == {str(i) for i in range(8)}
     def has_filesort(value):
         if isinstance(value, dict):

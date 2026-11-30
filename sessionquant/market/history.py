@@ -1,4 +1,4 @@
-"""Persistent regular-session minute history. A complete cache is not volume evidence."""
+"""정규장 분봉 이력을 영구 저장한다. 캐시가 완전하다는 사실은 거래량의 근거가 아니다."""
 from __future__ import annotations
 
 from collections import defaultdict, OrderedDict
@@ -31,7 +31,7 @@ def _plan(day, count):
 
 
 def history_plan(now, count=20, *, include_current=False):
-    """20 full-length comparison sessions plus intervening short days; never skip gaps."""
+    """정규 길이의 비교 거래일 20개와 그 사이의 단축 거래일을 포함하며 공백을 건너뛰지 않는다."""
     now = utc(now)
     day = now.astimezone(NEW_YORK).date()
     bounds = session_bounds(now)
@@ -100,8 +100,8 @@ class HistoryStore:
                 raise ValueError('과거 분봉의 종목·거래일·출처·확정 시각을 확인하세요.')
             rows = groups[(bar.symbol, bar.timestamp)]
             if retain_observation(rows, bar):
-                # An earlier receipt for an otherwise unchanged minute replaces
-                # the ordinary duplicate, as before. Conflict evidence is kept.
+                # 그 외에는 변동이 없는 분봉의 수신 시각이 더 이르면 기존과 마찬가지로
+                # 일반 중복을 대체한다. 충돌 근거는 유지한다.
                 if rows and {value_key(b) for b in rows} == {value_key(bar)}:
                     rows.clear()
                 rows.append(bar)
@@ -150,8 +150,8 @@ class HistoryStore:
             visible = [b for b in bars if b.received_at <= now]
             result.extend(visible)
             if record and row and day != today:
-                # Seed exactly the historical observations used in this recording run.
-                # Original receipt times stay intact; availability in this run is now.
+                # 이번 기록 실행에서 사용한 과거 관측만 정확히 초기 자료로 넣는다.
+                # 원래 수신 시각은 그대로 두며 이번 실행에서 사용 가능해진 시각은 현재로 기록한다.
                 from ..research.journal import append, CONTROL
                 state = self.repo.get_control(CONTROL,{}) or {}
                 digest = (state.get('run_id'),row['received_at'],len(bars),len(visible))
@@ -161,7 +161,7 @@ class HistoryStore:
                     append(self.repo,KIND,{**row,'bars':jsonable(visible),
                         'received_at':max(b.received_at for b in visible).isoformat()},available_at=now)
                     self.seeded[row['id']] = digest
-        # Bound memory across long-lived sessions and watchlist changes.
+        # 장시간 실행되는 세션과 감시 목록 변경에도 메모리 사용량을 제한한다.
         cutoff = str((utc(now)-timedelta(days=100)).date())
         for key in list(self.cache):
             if key.rsplit(':',1)[-1] < cutoff:
@@ -192,7 +192,7 @@ class HistoryStore:
 
 
 def current_view(view, now=None):
-    """Old per-symbol observations must not inherit the newest collector heartbeat."""
+    """종목별 오래된 관측에 수집기의 최신 생존 신호 시각을 물려주지 않는다."""
     from copy import deepcopy
     view = deepcopy(view or {})
     now = utc(now or datetime.now(timezone.utc))

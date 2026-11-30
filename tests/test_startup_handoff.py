@@ -1,4 +1,4 @@
-"""Startup handoffs authorize only one unchanged, live update operation."""
+"""시작 시 인계는 변경되지 않고 실행 중인 갱신 작업 하나만 허용한다."""
 import importlib.util
 import json
 import os
@@ -26,8 +26,8 @@ def handoff(tmp_path, monkeypatch):
         "MARKER": "prepared.json", "UPDATE_LOCK": "update.lock",
     }.items():
         monkeypatch.setattr(module, name, tmp_path / relative)
-    # CI is unprivileged. Simulate only the marker's owner; use real mode,
-    # symlink, process and lock checks for all other security boundaries.
+    # CI에는 특권이 없다. 표식 소유자만 모사하고 나머지 보안 경계에는 실제 권한 모드,
+    # 심볼릭 링크, 프로세스, 잠금 검사를 사용한다.
     class MarkerPath(type(tmp_path)):
         owner = 0
 
@@ -54,8 +54,8 @@ def handoff(tmp_path, monkeypatch):
         return state["image"] + "\n"
 
     monkeypatch.setattr(module.subprocess, "check_output", output)
-    # A separate live updater owns a real fd 9 flock. A second pipe message can
-    # release the lock without ending its process, exercising both requirements.
+    # 별도로 실행 중인 갱신기가 실제 fd 9 flock을 보유한다. 두 번째 파이프 메시지로
+    # 프로세스를 종료하지 않고 잠금을 해제하여 두 요구사항을 모두 검증한다.
     updater = subprocess.Popen(
         ["bash", "-c", 'exec 9>"$1"\nflock -n 9 || exit 1\nprintf "ready\\n"\n'
          'read -r command\nflock -u 9\nprintf "unlocked\\n"\nread -r command',

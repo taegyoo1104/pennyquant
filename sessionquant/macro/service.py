@@ -138,7 +138,7 @@ class NewsPipeline:
         for event in self.company.events:self.repo.record('news_events',event)
         for result in results:
             if result is None:
-                continue  # collected and queued; no analysis has taken place yet
+                continue  # 수집 후 대기열에 등록했으며 아직 분석은 수행하지 않았다.
             row=result.to_dict();row.update(id=row['analysis_id'],category='company')
             self.repo.record('news_analysis',row);self._analyses[row['id']]=row
         return results
@@ -155,8 +155,8 @@ class NewsPipeline:
             self._analyses[row['id']] = row
             return row.get('error', '')
         if article.discovery_source == 'gdelt':
-            # Publisher body retention remains HASH_AND_METADATA_ONLY. Re-fetch
-            # permitted source text only when this queued item is selected.
+            # 발행사 본문의 보관 정책은 HASH_AND_METADATA_ONLY를 유지한다.
+            # 이 대기 항목이 선택될 때만 허용된 원문을 다시 가져온다.
             _, article = await self.enricher.enrich(article)
             if article is None:
                 return 'analysis_retry'

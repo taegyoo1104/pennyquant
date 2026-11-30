@@ -15,7 +15,7 @@ class PullbackStrategy:
             return None
         bars, news = prepared
         latest = bars[-1]
-        # Two completed bars must follow the impulse peak before confirmation.
+        # 확인하려면 급등 고점 이후 두 개의 봉이 완료되어야 한다.
         peak_index = max(range(len(bars) - 3), key=lambda index: bars[index].high)
         peak = bars[peak_index]
         pullback = bars[peak_index + 1:-1]
@@ -28,8 +28,8 @@ class PullbackStrategy:
         baseline_volume = mean(bar.volume for bar in pullback[-3:])
         if vwap is None or baseline_volume <= 0:
             return None
-        # Reject a broken VWAP support at any observed pullback close, using only
-        # the running VWAP available at that close.
+        # 각 조정 봉 종료 시점에 사용 가능했던 누적 VWAP만 사용하며, 관측한
+        # 조정 봉 종가 중 하나라도 VWAP 지지를 이탈하면 거부한다.
         supports_hold = all(
             bar.close >= (session_vwap(bars[:index + 1]) or float("inf"))
             for index, bar in enumerate(bars)

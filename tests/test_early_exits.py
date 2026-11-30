@@ -1,4 +1,4 @@
-"""Early exits use actual net proceeds, closed bars and durable position intent."""
+"""조기 청산은 실제 순수령액, 확정봉, 영속적인 포지션 의도를 사용한다."""
 from __future__ import annotations
 
 from dataclasses import replace

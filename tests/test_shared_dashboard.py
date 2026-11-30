@@ -45,7 +45,7 @@ def test_anonymous_can_visit_every_page_without_any_write(shared, monkeypatch):
         app.radio(key='dashboard_page').set_value(page).run()
         assert not app.exception, (page, app.exception)
         assert app.radio(key='dashboard_page').value == page
-    # News cost reads stay available; the form that saves money notes does not.
+    # 뉴스 비용 조회는 계속 가능하지만 금액 메모를 저장하는 양식은 사용할 수 없다.
     app.radio(key='dashboard_page').set_value('뉴스·LLM').run()
     app.radio(key='news_detail').set_value('LLM 사용량').run()
     assert not app.exception
@@ -94,7 +94,7 @@ def test_shared_session_expiry_and_inspection_cannot_write(shared, monkeypatch):
     app.button[-1].click().run()
     assert app.error and not app.success
     monkeypatch.delenv('SQ_DASHBOARD_READ_ONLY')
-    # Rotate the server credential: an already-open session cannot save again.
+    # 서버 인증정보를 교체하면 이미 열린 세션은 다시 저장할 수 없다.
     monkeypatch.setenv('SQ_DASHBOARD_ADMIN_HASH', access.password_hash('new shared password 123'))
     app.button[-1].click().run()
     assert '관리자' in app.error[0].value and not app.success
@@ -151,7 +151,7 @@ def test_only_authenticated_session_can_enqueue_real_command(shared):
 def test_migration_checks_running_image_before_modifying_env(monkeypatch, tmp_path, command, credentials_ok, expected):
     from types import SimpleNamespace
     monkeypatch.syspath_prepend(str(Path('deploy/gcp').resolve()))
-    # Use real env_update against a temporary file; preserve existing hash/API values.
+    # 임시 파일에 실제 env_update를 적용하며 기존 해시·API 값은 보존한다.
     spec = importlib.util.spec_from_file_location('shared_setup_test', 'deploy/gcp/shared_setup.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

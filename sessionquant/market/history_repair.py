@@ -1,4 +1,4 @@
-"""Offline reconciliation of closed sessions; never pick a conflicting value by arrival order."""
+"""종료된 거래 세션을 오프라인에서 대조하며 충돌하는 값은 도착 순서로 선택하지 않는다."""
 from dataclasses import replace
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -20,7 +20,7 @@ async def _snapshot(client, budget, symbol, opened, closed):
                for b in selected):
             return None, 'invalid_bar'
         bars.extend(selected)
-        # Validate pagination before accepting even an otherwise complete page.
+        # 다른 조건을 충족한 완전한 페이지라도 받아들이기 전에 페이지 구분을 검증한다.
         if following and utc(following) >= cursor:
             return None, 'cursor_stalled'
         if session_quality(bars, opened, closed)['complete']:
@@ -32,7 +32,7 @@ async def _snapshot(client, budget, symbol, opened, closed):
 
 
 async def repair_conflict(store, symbol, day, opened, closed, client, budget, *, now):
-    """Caller holds the engine lease. Two fresh complete reads must agree exactly."""
+    """호출자가 엔진 잠금 임대를 보유한다. 새로 수행한 두 번의 완전한 읽기가 정확히 일치해야 한다."""
     old, _ = store.get(symbol, day)
     result = {'symbol':symbol, 'session':day, 'status':'UNRESOLVED'}
     if closed >= utc(now):
@@ -47,14 +47,14 @@ async def repair_conflict(store, symbol, day, opened, closed, client, budget, *,
         return {**result, 'reason':reason}
     if {signature(b) for b in first} != {signature(b) for b in second}:
         return {**result, 'reason':'snapshots_disagree'}
-    # Reconciled data was not known when the old conflicting observations arrived.
+    # 대조를 마친 자료는 과거의 충돌 관측이 도착했을 당시에는 알려지지 않았다.
     known = max(datetime.now(timezone.utc), utc(now), *(b.received_at for b in first+second))
     bars = sorted({b.timestamp:replace(b, received_at=known) for b in second}.values(), key=lambda b:b.timestamp)
     audit_id = 'history_repair_v1:'+str(uuid4())
     row = {**old, 'bars':jsonable(bars), 'quality':session_quality(bars, opened, closed),
            'received_at':known.isoformat(), 'progress':{'status':'RECONCILED', 'cursor':None},
            'repair':{'audit_control':audit_id, 'verified_at':known.isoformat(), 'matching_reads':2}}
-    # Retain the entire previous payload, atomically with the replacement. No schema change.
+    # 스키마를 바꾸지 않고 교체와 동시에 이전 페이로드 전체를 원자적으로 보존한다.
     with store.repo.transaction():
         if store.repo.get_record(KIND, record_id(symbol, day)) != old:
             return {**result, 'reason':'history_changed_during_repair'}

@@ -35,7 +35,7 @@ async def test_matching_complete_reads_archive_replace_and_do_not_backdate(histo
     client = Pages(bars)
     result = await repair(history, client)
     assert result['status'] == 'REPAIRED'
-    assert len(client.calls) == 4  # each independent read starts at the close
+    assert len(client.calls) == 4  # 각 독립 조회는 장 마감 시각에서 시작한다.
     assert client.calls[0][1] == client.calls[2][1] == closed
     row, corrected = store.get('AAPL', day)
     assert row['quality']['complete'] and len(corrected) == 390

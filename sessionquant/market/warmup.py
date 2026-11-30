@@ -1,4 +1,4 @@
-"""Startup catch-up under the collector's existing read budget; never certifies missing bars."""
+"""수집기의 기존 읽기 예산으로 시작 시 누락 자료를 보충하며 없는 봉을 확인된 것으로 취급하지 않는다."""
 import asyncio
 from collections import deque
 from datetime import datetime, timedelta, timezone
@@ -52,7 +52,7 @@ class StartupWarmup:
         self.report.update(status='COLLECTING',symbols=list(symbols),cutoff_at=now.isoformat(),
                            phase='HISTORY',
                            message='과거 비교 자료와 당일 분봉을 준비하고 있습니다.')
-        # Recent days first: closing the program early most often leaves yesterday incomplete.
+        # 최근 거래일부터 처리한다. 프로그램을 일찍 종료하면 대개 전날 자료가 불완전하게 남는다.
         plan = history_plan(opened)
         self.inspections.refresh(symbols,plan)
         self.report['history_total_tasks'] = len(plan)*len(symbols)
@@ -105,7 +105,7 @@ class StartupWarmup:
         visible = self._visible(job,now)
         quality = session_quality(visible,job['opened'],job['end'])
         if job['current']:
-            # DB completeness alone does not prove the running engine received the bars.
+            # DB 자료가 완전하다는 사실만으로 실행 중인 엔진이 해당 봉을 수신했음을 입증할 수 없다.
             expected = {job['opened']+timedelta(minutes=i) for i in range(1,quality['expected_minutes']+1)}
             quality['engine_minutes_missing'] = len(expected-set(known(job['symbol'])))
             quality['complete'] &= quality['engine_minutes_missing'] == 0
@@ -152,13 +152,13 @@ class StartupWarmup:
             self._plan(symbols,now)
         began, pages = monotonic(), 0
         while self.jobs and pages < max_pages and monotonic()-began < 3:
-            await asyncio.sleep(0)  # Keep the engine's risk/exit clock alive between DB checks.
+            await asyncio.sleep(0)  # DB 검사 사이에도 엔진의 위험 관리/청산 시계가 계속 동작하게 한다.
             job = self.jobs[0]
             self.report.update(current_symbol=job['symbol'],current_session=job['day'])
             try:
                 if job['current'] and not job.get('hydrated'):
-                    # Loading DB observations is not a new provider receipt. The source
-                    # records their availability in this run separately from received_at.
+                    # DB 관측을 불러오는 것은 공급자로부터 새로 수신하는 것이 아니다. 소스는 이번
+                    # 실행에서 사용 가능해진 시각을 received_at과 별도로 기록한다.
                     (hydrate or accept)(job['symbol'],self._visible(job,utc(self.clock())))
                     job['hydrated'] = True
                 quality = self._quality(job,utc(self.clock()),known)
@@ -168,8 +168,8 @@ class StartupWarmup:
                 missing = self._missing(job,utc(self.clock()))
                 pending = [stamp for stamp in missing if stamp <= job['cursor']]
                 if not pending:
-                    # Already queried holes and conflicting versions cannot be repaired
-                    # by repeatedly downloading the same pages. Keep the quality failure.
+                    # 이미 조회한 공백과 충돌 버전은 같은 페이지를 반복 다운로드해도
+                    # 복구할 수 없다. 품질 실패 상태를 유지한다.
                     self._finish_job(job,quality,defer_retry=True)
                     continue
                 job['cursor'] = max(pending)
@@ -207,7 +207,7 @@ class StartupWarmup:
                 self.session = operating_session(utc(self.clock()))[0]
                 self.reset()
                 return
-            # A fresh snapshot is selected only after startup repair, never before it.
+            # 새 스냅숏은 시작 시 복구 작업을 마친 뒤에만 선택한다.
             self.selection.startup_pending = False
             self.selection.frame = {}
             frame = self.selection.ensure(list(self.symbols),utc(self.clock()))

@@ -21,7 +21,7 @@ def database(monkeypatch):
             'watchlist_dashboard_v1': {'status': 'VALID', 'operating_count': 25},
             'market_data_quality_v1': {'updated_at': '2026-11-18T05:40:00Z'},
         }
-        def __init__(self, path, *, initialize=True):
+        def __init__(self, path, *, initialize=True, dashboard=False):
             assert initialize is False
             self.closed = False
             self.__class__.instances.append(self)
@@ -143,6 +143,18 @@ def test_unrecognized_page_does_not_open_database(database):
     with pytest.raises(ValueError):
         load_database('unused.db', page='invalid')
     assert not database.instances
+
+
+def test_total_budget_stops_followup_reads_and_preserves_completed_sources(database, monkeypatch):
+    from sessionquant.dashboard import session_app
+    clock = iter([0, 0, 0, 7, 7, 7])
+    monkeypatch.setattr(session_app, 'monotonic', lambda: next(clock, 7))
+    data = load_database('unused.db', page='시스템·설정')
+    assert not data.connected and data.error
+    assert data.state['broker']['cash'] == '100'
+    assert database.calls == ['dashboard_state']
+    assert 'context' in data.unavailable
+    assert database.instances[-1].closed
 
 
 def render_news_fixture():

@@ -87,7 +87,7 @@ class SessionEngine:
         self.repo, self.universe = repository, universe
         self.strategy, self.synthetic, self.use_news = strategy, synthetic, use_news
         self.use_market_filter = use_market_filter
-        # Display metadata only. Unknown/older runs must not hide missing inputs.
+        # 표시용 메타데이터만 사용한다. 미확인·이전 실행이 누락된 입력을 가리면 안 된다.
         self.benchmark_collection_enabled = benchmark_collection_enabled
         self.market_reference_symbols = market_reference_symbols
         self.market = MarketEngine(universe, strategy, use_market_filter=use_market_filter, strict_data=strict_market_data,
@@ -170,8 +170,8 @@ class SessionEngine:
             last_checked_at=(stored or {}).get('last_sell_execution_check_at'))
         self.manager.exit_submitter=self._submit_exit
         self.exit_manager.manager.exit_submitter=self._submit_exit
-        # Display-only latest assessment; never an entry/exit input. Preserve its
-        # original timestamp through heartbeat-only ticks and restarts.
+        # 최신 평가 결과는 표시 전용이며 진입·청산 입력으로 사용하지 않는다.
+        # 상태 확인용 틱과 재시작에서도 원래 시각을 유지한다.
         self._lab_rows=((self.repo.get_control('sessionquant_context',{}) or {}).get('strategy_lab',{}).get('rows',[])
                         if restore and strategy=='pullback_simple' else [])
 
@@ -286,8 +286,8 @@ class SessionEngine:
             payload = {"schema_version": 1}
             for name in ("quotes", "quote_conflicts", "eligibility", "rvol", "sector_strength"):
                 payload[name] = {symbol: metadata[name][symbol]} if symbol in metadata[name] else {}
-            # Quotes change much more often than a 20-session bar checkpoint.
-            # Both writes and the manifest commit atomically in apply_batch.
+            # 호가는 20거래일 분봉 체크포인트보다 훨씬 자주 바뀐다.
+            # 두 쓰기 작업과 매니페스트를 apply_batch에서 원자적으로 커밋한다.
             if symbol in self.dirty_bar_symbols or symbol not in self.market_symbols:
                 self.repo.set_control("sq_market_" + symbol,
                     {"schema_version": 1, "bars": {symbol: jsonable(self.market.bars.get(symbol, []))}})
@@ -297,7 +297,7 @@ class SessionEngine:
         self.dirty_bar_symbols.clear()
         self._market_storage_version = 3
         broker_state = self.broker.to_state()
-        # Old binaries reject version 3 rather than silently restoring stale quotes.
+        # 이전 실행 파일은 오래된 호가를 조용히 복구하지 않고 버전 3을 거부한다.
         state = {"schema_version": 3, "environment": "PAPER_LOCAL", "strategy": self.strategy,
                  'candidate_selection':asdict(self.candidate_selector.settings),
                  'risk_policy_version':2,'exit_policy':serialize(self.exit_policy),'risk_provider_cache':self.risk_provider_cache,
@@ -394,7 +394,7 @@ class SessionEngine:
                     and (value[key] is None or type(value[key]) in (bool,int,float,str))
                     and len(str(value[key]))<=96} if isinstance(value,dict) else {}
         except Exception:
-            # Diagnostics must not interrupt order/risk processing.
+            # 진단 때문에 주문·위험 처리를 중단하지 않는다.
             return {'reason':'evidence_unavailable'}
 
     def _execution_eligibility_allowed(self, quote, now):
@@ -405,8 +405,8 @@ class SessionEngine:
             paper_assumptions=self.market.paper_data_policy == 'observed_paper_v1')
 
     def _buy_fill_blocker(self, order, quote, now):
-        # Waiting preserves the existing order, never permission to fill from a
-        # disconnected, conflicting, stale or engine-unacknowledged quote.
+        # 대기는 기존 주문을 유지할 뿐이며, 연결 끊김·충돌·시각 만료·
+        # 엔진 미확인 상태의 호가로 체결하도록 허용하지 않는다.
         if not self._quote_entry_allowed(quote.symbol, now):
             return 'websocket_quote_unavailable'
         return self.execution_guard.fill_blocker(order, quote, now)
@@ -498,7 +498,7 @@ class SessionEngine:
                                 if order.status in {'submitted','accepted','partial'}:
                                     order.unfilled_reason='websocket_quote_unavailable'
                                     if not order.quote_wait or order.quote_wait.get('recovered_at'):
-                                        # Keep one small latest wait interval per order, not per-tick history.
+                                        # 틱마다 이력을 쌓지 않고 주문별 최신 대기 구간 하나만 작게 보관한다.
                                         order.quote_wait={'started_at':now.isoformat(),'recovered_at':None}
                                         evidence=self._quote_wait_evidence(order.intent.symbol)
                                         if evidence:
@@ -517,8 +517,8 @@ class SessionEngine:
                 session_status = self.exit_manager.tick(now, self.market.quotes)
                 quotes = [parse_event(raw).data for raw in events if raw["kind"] == "quote"]
                 for quote in quotes:
-                    # All inputs are ingested first. A later conflicting book in
-                    # this same batch invalidates both versions for execution.
+                    # 모든 입력을 먼저 수신 처리한다. 같은 묶음의 뒤쪽에서 충돌하는
+                    # 호가장이 오면 체결 시 두 버전 모두 무효로 처리한다.
                     if self.market.quote_is_conflicted(quote):
                         continue
                     paper_tradable = None
@@ -539,9 +539,9 @@ class SessionEngine:
                 decisions = []
                 from .market_reference.contracts import REFERENCE_SYMBOLS
                 symbols={q.symbol for q in quotes}-REFERENCE_SYMBOLS
-                # Candles and cached listing evidence can arrive after quotes.
-                # Re-evaluate with the original quote timestamps; freshness,
-                # entry-window and portfolio gates still apply without changes.
+                # 봉과 캐시된 상장 근거는 호가보다 늦게 도착할 수 있다.
+                # 원래 호가 시각으로 재평가하며 신선도·진입 시간·
+                # 포트폴리오 조건은 그대로 적용한다.
                 symbols.update(raw['data']['symbol'] for raw in events
                     if raw['kind'] in {'bar','eligibility'}
                     and raw['data']['symbol'] in self.market.quotes
@@ -595,8 +595,8 @@ class SessionEngine:
                 records={row['symbol']:row for _,_,row in (ranked or [])}
                 for decision,risk in decisions:
                     self._batch_decisions.append(decision.to_dict())
-                    # Ranked candidates are saved below after allocation has supplied
-                    # their final state, in this same transaction.
+                    # 순위가 매겨진 후보는 배분으로 최종 상태가 정해진 뒤
+                    # 아래에서 같은 트랜잭션 안에 저장한다.
                     if frame is None:
                         self.repo.record('candidates',{'id':decision.symbol,'timestamp':now,**decision.to_dict(),'news_risk':risk})
                 for decision, risk in sorted(decisions, key=lambda item: (-item[0].score, item[0].symbol)):
@@ -665,8 +665,8 @@ class SessionEngine:
                                 buy_fill_guard=lambda order,book: self._buy_fill_blocker(order,book,now))
                         else:
                             self.broker.submit_order(allocation.intent)
-                        # Keep audit persistence in this transaction, after the
-                        # final execution check and in-memory submission.
+                        # 최종 체결 검사와 메모리 내 주문 제출 이후에
+                        # 같은 트랜잭션 안에서 감사 기록을 저장한다.
                         self.repo.record("order_intents",intent_record)
                         self.consumed_signals.add(signal.id)
                         if frame:

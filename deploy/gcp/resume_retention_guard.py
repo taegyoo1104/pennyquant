@@ -1,4 +1,4 @@
-"""Read-only proof for resuming an update interrupted after backup, pre-open."""
+"""장 시작 전 백업 후 중단된 업데이트를 재개하기 위한 읽기 전용 증빙을 확인한다."""
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone

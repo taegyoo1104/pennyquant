@@ -1,4 +1,4 @@
-"""Reasons follow actual order identity through partial fills, restarts and display."""
+"""사유는 부분 체결, 재시작과 화면 표시 전반에서 실제 주문 식별자를 따른다."""
 from copy import deepcopy
 from datetime import timedelta
 from decimal import Decimal
@@ -11,7 +11,7 @@ from test_paper_market_fills import NOW, bought, quote
 
 def test_stop_reason_survives_partial_fill_restart_and_missing_old_fill_metadata():
     broker=bought()
-    # This is a real stop evaluation, not a display-invented cause based on P&L.
+    # 손익을 보고 화면에서 만들어 낸 사유가 아니라 실제 손절 평가다.
     orders=PortfolioManager(broker).check_exits(quote(2,'97','97.1'),NOW+timedelta(seconds=2))
     assert len(orders)==1 and orders[0].intent.reason=='stop_loss'
     first=broker.process_quote(quote(3,'97','97.1'),max_fill_qty=Decimal('.04'))

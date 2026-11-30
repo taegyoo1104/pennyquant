@@ -1,4 +1,4 @@
-"""SEC submissions metadata. Filing form alone never supplies sentiment."""
+"""SEC 제출 메타데이터이다. 공시 양식만으로 감성을 판단하지 않는다."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -13,8 +13,8 @@ from ..models import NewsEvent, utc
 from .common import CapabilityUnavailable, DataQualityError, RateLimiter, get_readonly, now_utc
 
 WATCHED_FORMS = {"8-K", "6-K", "S-3", "424B5", "10-Q", "10-K"}
-# One shared in-process limiter, including multiple clients and retries. Run only
-# one collector process per user; cross-machine limits require external coordination.
+# 여러 클라이언트와 재시도가 프로세스 내 제한기 하나를 공유한다.
+# 사용자당 수집기 프로세스는 하나만 실행하며 여러 머신의 한도는 외부 조정이 필요하다.
 SEC_LIMITER = RateLimiter(5)
 
 
@@ -31,7 +31,7 @@ class Filing:
 
     def as_news(self) -> NewsEvent | None:
         if self.published_at is None:
-            return None  # filingDate is date-only; never fabricate midnight news.
+            return None  # filingDate에는 날짜만 있으므로 뉴스 시각을 자정으로 지어내지 않는다.
         return NewsEvent("sec:" + self.accession, self.symbols,
             f"SEC {self.form} filing", self.published_at, self.received_at,
             "SEC EDGAR", self.url, "Filing metadata only; full filing content requires separate review.",

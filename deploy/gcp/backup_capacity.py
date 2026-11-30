@@ -1,4 +1,4 @@
-"""Bounded local capacity evidence; never query MySQL or remove a backup."""
+"""범위를 제한해 로컬 용량 증빙을 수집하며 MySQL을 조회하거나 백업을 제거하지 않는다."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -21,7 +21,7 @@ def file_bytes(root, largest=None):
     total, entries, started = 0, 0, time.monotonic()
     def unreadable(error):
         raise error
-    # Metadata only, no table reads and no traversal through symlinks.
+    # 메타데이터만 확인하며 테이블을 읽거나 심볼릭 링크를 따라가지 않는다.
     for directory, directories, names in os.walk(root, onerror=unreadable):
         entries += len(names) + len(directories)
         if entries > 20000 or time.monotonic() - started > 5:
@@ -68,12 +68,12 @@ def estimate(database_bytes, archive_bytes, observation):
     compressed = observation.get('compressed_bytes')
     measured_database = observation.get('database_bytes')
     if positive(compressed) and positive(measured_database):
-        # Allocated size cannot prove logical size. Do not shrink the estimate
-        # merely because files became smaller; keep headroom and a live guard.
+        # 할당된 크기만으로 논리적 크기를 입증할 수 없다. 파일이 작아졌다는 이유만으로
+        # 예상치를 줄이지 않으며, 여유 공간과 실시간 보호 검사를 유지한다.
         baseline = max(compressed, math.ceil(compressed * database_bytes / measured_database))
         basis = 'MEASURED_DUMP_WITH_GROWTH'
     else:
-        # Bootstrap heuristic only, not a promised compression ratio.
+        # 초기 추정을 위한 경험칙일 뿐 압축률을 보장하지 않는다.
         baseline = max(GIB, database_bytes // 4, archive_bytes * 2)
         basis = 'BOOTSTRAP_ESTIMATE'
     return math.ceil(max(baseline, archive_bytes) * 1.25), basis
@@ -100,7 +100,7 @@ def measure(data, etc):
     archive = max((p.stat().st_size for p in (data / 'backups').glob('sessionquant-*.tar.gz')
                    if p.is_file() and not p.is_symlink()), default=0)
     predicted, basis = estimate(database, archive, read(etc / 'backup-capacity.json'))
-    # Include two SQL copies, app/tar overhead, and room for the live database.
+    # SQL 사본 두 개, 앱과 tar의 추가 용량, 실행 중인 데이터베이스의 여유 공간을 포함한다.
     app_allowance = app * 2 + 64 * 1024 ** 2
     required = predicted * 2 + app_allowance + RESERVE
     free = free_bytes(data / 'backups')
@@ -114,7 +114,7 @@ def measure(data, etc):
 
 
 def publish(data, report):
-    # Separate from /app/data: monitoring must not invalidate the sealed backup.
+    # /app/data와 분리한다. 모니터링이 봉인된 백업을 무효화해서는 안 된다.
     health = data / 'health'
     health.mkdir(parents=True, exist_ok=True)
     os.chmod(health, 0o755)
@@ -128,8 +128,8 @@ def require_space(path, required):
 
 
 def write_dump(source, destination, app_allowance):
-    # The compressed dump and its future archive must both fit. Enforce this
-    # even when today's logical growth exceeds the historical estimate.
+    # 압축 덤프와 나중에 생성할 아카이브가 모두 들어갈 공간이 필요하다.
+    # 오늘의 논리적 용량 증가가 과거 추정치를 초과하더라도 이 조건을 적용한다.
     size = 0
     with destination.open('xb') as output:
         while chunk := source.read(CHUNK):

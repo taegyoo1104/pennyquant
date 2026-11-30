@@ -1,4 +1,4 @@
-"""Explicit display-only process mode, never inferred from stale DB records."""
+"""조회 전용 프로세스 모드를 명시한다. 오래된 DB 기록으로 모드를 추정하지 않는다."""
 import os
 from datetime import datetime, timezone
 

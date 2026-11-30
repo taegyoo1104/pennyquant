@@ -1,5 +1,8 @@
 """화면에서만 쓰는 쉬운 이름. 저장된 코드와 분석 원문은 변경하지 않는다."""
 import re
+from datetime import datetime
+
+from .time_display import is_timestamp, timestamp
 
 LABELS = {
     'toss:market_reference:v1.2.28': '토스증권',
@@ -143,7 +146,7 @@ LABELS = {
     'spy_prices_missing':'시장(SPY) 현재가 미수신','spy_second_price_missing':'시장(SPY) 비교 가격 1회 부족',
     'turnover_missing':'거래대금 미확인','observation_stale_or_future':'관찰 자료 지연·미래 시각',
     'observation_window_mismatch':'종목·시장 관측 구간 불일치',
-    # Scanner/selection codes are persisted before the strategy can run.
+    # 전략을 실행하기 전에 스캐너·선정 코드를 저장한다.
     'universe_unknown_stale_or_nonmember':'종목 목록 미확인·만료 또는 대상 밖',
     'instrument_symbol_mismatch':'종목 정보의 티커 불일치',
     'instrument_eligibility_unknown':'종목 거래 조건 미수신',
@@ -292,6 +295,7 @@ def display_rows(rows):
                 unknown = unknown or any(not row['known'] for row in blocker_details(item))
                 return blocker_summary(item)
         if isinstance(item,bool):return '예' if item else '아니요'
+        if isinstance(item,datetime):return timestamp(item)
         if isinstance(item,dict):
             if any(k not in COLUMNS and not re.search('[가-힣]',k) for k in item):unknown=True
             return ' · '.join(f'{COLUMNS.get(k,k if re.search("[가-힣]",k) else "추가 정보")}: {value(v,k)}' for k,v in item.items())
@@ -299,6 +303,7 @@ def display_rows(rows):
         if not isinstance(item,str):return item
         if key in {'제목','원문','원문 근거','분류 이유','분석 근거','title','body','evidence','article_url',
                    'symbol','ticker','종목','종목·주제','id','모델','계좌 검증 범위'} or 'ID' in key:return item
+        if is_timestamp(item):return timestamp(item)
         if item in LABELS:return LABELS[item]
         if item.startswith(('http://','https://')):return item
         if item.startswith('rss:'):return 'RSS 피드'
@@ -320,6 +325,7 @@ def market_hours_label(now):
         times=schedule_times(now)
         if times is None:return '정규장 아님 · 뉴스 확인 가능'
         if now < times['opens_at'] or now >= times['closes_at']:return '장외 시간 · 뉴스 확인 가능'
+        if times['entry_start'] >= times['entry_end']:return '오늘 신규 매수 없음 · 보유 종목 관리'
         if now < times['entry_start']:
             from zoneinfo import ZoneInfo
             starts = times['entry_start'].astimezone(ZoneInfo('Asia/Seoul')).strftime('%H:%M')

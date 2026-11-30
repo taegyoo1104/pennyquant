@@ -1,4 +1,4 @@
-"""Local, read-only Toss minute history probe; no database or trading runtime."""
+"""로컬에서 토스 분봉 이력을 읽기 전용으로 점검한다. DB나 매매 런타임은 사용하지 않는다."""
 from __future__ import annotations
 
 import argparse
@@ -77,7 +77,7 @@ async def run(args):
     report = {'symbol': args.symbol, 'checked_at_utc': now.isoformat(), 'requested_sessions': args.sessions,
               'source': 'toss:/api/v1/candles:1m', 'adjusted': False, 'sessions': [],
               'rvol_comparability_verified': False, 'error': None}
-    # No account number is needed for market data, even if a local value is configured.
+    # 로컬에 계좌번호가 설정되어 있어도 시장 데이터 조회에는 사용하지 않는다.
     client = TossMarketClient(account_seq=0)
     try:
         for day, opened, closed in reversed(sessions):
@@ -86,7 +86,7 @@ async def run(args):
             print(f"{day}: {row['received_minutes']}/{row['expected_minutes']}분, "
                   f"누락 {row['missing_minutes']}, 충돌 {row['conflicting_rows']} ({row['stop_reason']})", flush=True)
     except Exception as exc:
-        # Do not print exceptions, request objects, tokens, or provider response bodies.
+        # 예외·요청 객체·토큰·공급자 응답 본문은 출력하지 않는다.
         report['error'] = {'type': type(exc).__name__}
         if isinstance(exc, httpx.HTTPStatusError):
             report['error']['http_status'] = exc.response.status_code

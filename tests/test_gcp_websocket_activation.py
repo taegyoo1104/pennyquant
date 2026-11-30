@@ -1,4 +1,4 @@
-"""Profile switch uses the original ledger guard and a fresh backup before editing."""
+"""프로필 전환은 수정 전에 원래 원장 보호 검사와 최신 백업을 사용한다."""
 import importlib.util
 import os
 from pathlib import Path

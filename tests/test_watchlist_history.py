@@ -39,7 +39,7 @@ def test_db_restart_same_elapsed_rvol_is_calculated_but_not_execution_verified(t
         assert report['calculated_value'] == 2 and report['complete_sessions'] == 20
         assert report['value'] is None and report['status'] == 'UNKNOWN'
         assert report['reasons'] == ['split_volume_comparability_unknown']
-        assert len(store.load('AAPL',NOW)) == 100  # current session is explicit, not a hidden engine input
+        assert len(store.load('AAPL',NOW)) == 100  # 현재 세션은 숨겨진 엔진 입력이 아니라 명시적으로 지정된다.
         assert store.report('AAPL',NOW-timedelta(seconds=3))['calculated_value'] is None
         assert not repo.all('orders') and repo.load_state() is None
     finally:

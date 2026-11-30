@@ -5,6 +5,11 @@ exec 8>/run/sessionquant-backup.lock
 flock -n 8 || { echo '다른 백업이 실행 중입니다.' >&2; exit 1; }
 cd /opt/sessionquant
 status_file=/etc/sessionquant/backup-status
+if [[ -e /etc/sessionquant/projection-preparation-blocked ]]; then
+    printf 'FAILED %s phase=PROJECTION_WORKER exit_code=1\n' "$(date -u +%FT%TZ)" > "$status_file"
+    echo '조회 요약 준비 작업의 종료가 확인되지 않아 백업을 시작하지 않습니다.' >&2
+    exit 1
+fi
 if app_services=$(docker compose -f deploy/gcp/compose.yaml ps --status running --services app); then
     :
 else
@@ -64,7 +69,7 @@ phase_end
 printf '압축 DB 크기: %s bytes\n' "$(stat -c %s "$tmp/database.sql.gz")"
 phase_begin VERIFY_SQL
 gzip -t "$tmp/database.sql.gz"
-# Reject empty output even when gzip itself succeeds.
+# gzip 자체가 성공하더라도 출력이 비어 있으면 거부한다.
 python3 - "$tmp/database.sql.gz" <<'PY'
 import gzip, sys
 with gzip.open(sys.argv[1], 'rb') as stream:
@@ -73,7 +78,7 @@ with gzip.open(sys.argv[1], 'rb') as stream:
 PY
 phase_end
 name="sessionquant-$(date -u +%Y%m%dT%H%M%SZ)-$(cat /proc/sys/kernel/random/uuid).tar.gz"
-# Only compressed SQL is staged; no potentially multi-GB plaintext dump.
+# 압축된 SQL만 임시 저장한다. 수 GB가 될 수 있는 평문 덤프는 만들지 않는다.
 phase_begin PACKAGE
 python3 deploy/gcp/backup_capacity.py package "$tmp/database.sql.gz"
 python3 deploy/gcp/package_backup.py "$tmp/database.sql.gz" /var/lib/sessionquant/app "$tmp/$name"
@@ -89,7 +94,7 @@ phase_begin UPLOAD
 python3 deploy/gcp/upload_backup.py "$backup_dir/$name"
 phase_end
 printf 'UPLOADED %s %s\n' "$(date -u +%FT%TZ)" "$name" > "$status_file"
-# Prune only after a verified upload, never remove the previous backup to make room.
+# 업로드를 검증한 뒤에만 정리하며, 공간 확보를 위해 이전 백업을 삭제하지 않는다.
 python3 - "$backup_dir" <<'PY' || echo '백업 업로드는 완료됐지만 이전 로컬 백업 정리가 필요합니다.' >&2
 from pathlib import Path
 import sys

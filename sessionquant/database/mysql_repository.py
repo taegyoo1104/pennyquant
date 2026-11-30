@@ -56,12 +56,18 @@ class MySQLRepositoryError(RuntimeError):
 class MySQLRepository:
     backend = "mysql"
 
-    def __init__(self, path: str | Path, config: MySQLConfig | None = None, *, initialize: bool = True):
+    def __init__(self, path: str | Path, config: MySQLConfig | None = None, *, initialize: bool = True, dashboard: bool = False):
         # SQLite만 사용하는 경우 드라이버를 설치하지 않아도 되도록 늦게 가져온다.
         from .repository import KINDS
         self.kinds = KINDS
         self.path = Path(path)
         self.config = config or MySQLConfig.from_env()
+        if dashboard:
+            if initialize:
+                raise ValueError('화면 조회 연결에서는 DB를 초기화하지 않습니다.')
+            from dataclasses import replace
+            self.config = replace(self.config, connect_timeout=min(self.config.connect_timeout, 3),
+                read_timeout=min(self.config.read_timeout, 3), write_timeout=min(self.config.write_timeout, 3))
         self.namespace = namespace_for(path, self.config.namespace, self.config.environment)
         self._mutex = RLock()
         self._in_transaction = False
@@ -94,6 +100,23 @@ class MySQLRepository:
 
     @timed('db_query')
     def _execute(self, sql: str, params=(), *, fetch: str | None = None, optional_observation=False):
+        deadline = getattr(self, '_dashboard_deadline', None)
+        if deadline is not None:
+            from time import monotonic
+            from .dashboard_read import DashboardReadTimeout
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise DashboardReadTimeout('화면 조회 시간이 지나 추가 조회를 중단했습니다.')
+            if sql.lstrip().upper().startswith('SELECT'):
+                # 행 수 제한과 별개로 느린 조건 검사 자체를 서버에서 중단한다.
+                milliseconds = max(1, min(2000, int(remaining * 1000)))
+                sql = sql.lstrip()
+                if 'MAX_EXECUTION_TIME(' not in sql.upper():
+                    sql = 'SELECT /*+ MAX_EXECUTION_TIME(' + str(milliseconds) + ') */' + sql[6:]
+                else:
+                    sql = re.sub(r'MAX_EXECUTION_TIME\((\d+)\)',
+                        lambda match: f'MAX_EXECUTION_TIME({min(milliseconds, int(match.group(1)) or milliseconds)})',
+                        sql, flags=re.IGNORECASE)
         with database_query(sql,self.kinds), self._mutex:
             try:
                 with self.db.cursor() as cursor:
@@ -181,6 +204,13 @@ class MySQLRepository:
         if self._research_retention_metadata:
             self._execute("INSERT IGNORE INTO sq_schema_versions(version,description) VALUES(8,%s)",
                           ("재현 기록의 보존 검사 요약과 원본 갱신·삭제 동기화",))
+        from .pipeline_summary import install as install_pipeline_summary
+        install_pipeline_summary(self)
+        if self._pipeline_summary_available:
+            self._execute("INSERT IGNORE INTO sq_schema_versions(version,description) VALUES(9,%s)",
+                          ("시스템 화면용 처리 요약과 원본 갱신·삭제 동기화",))
+        from .llm_attempt_index import install as install_llm_attempt_index
+        install_llm_attempt_index(self)
 
     def retention_metadata_available(self):
         from .retention_metadata import available
@@ -348,7 +378,7 @@ class MySQLRepository:
         return False
 
     def record_fingerprints(self, kind, record_ids, *, include_payload=False):
-        """Hash JSON on the server so unchanged history does not cross the network."""
+        """서버에서 JSON 해시를 계산하여 변경되지 않은 이력이 네트워크를 통과하지 않게 한다."""
         table = self._kind(kind)
         ids = list(dict.fromkeys(record_ids))
         if any(not isinstance(item,str) for item in ids):
@@ -380,11 +410,11 @@ class MySQLRepository:
                 yield seq,json.loads(payload) if isinstance(payload,str) else payload
 
     def iter_credit_usage(self, checked_at, *, batch_size=500):
-        """Keep only credit fields and provably relevant/ambiguous usage rows.
+        """크레딧 필드와 관련성이 입증되었거나 불명확한 사용량 행만 유지한다.
 
-        captured_at cannot exclude legacy rows safely: invalid source timestamps
-        were replaced with import time. Validate fields on the server rather than
-        downloading full history, retaining uncertain rows for the caller.
+        잘못된 원본 타임스탬프가 가져오기 시각으로 대체되었으므로 captured_at만으로
+        기존 행을 안전하게 제외할 수 없다. 전체 이력을 내려받는 대신 서버에서 필드를
+        검증하고 불확실한 행은 호출자가 판단할 수 있도록 남긴다.
         """
         if type(batch_size) is not int or not 1 <= batch_size <= 2000:
             raise ValueError('페이지 크기를 확인하세요.')
@@ -415,19 +445,16 @@ class MySQLRepository:
             if len(rows)<batch_size:break
 
     def all(self, kind: str) -> list[dict]:
-        # Scan the existing namespace/sequence index in order. Allowing a filesort
-        # here can copy wide JSON values into a small per-connection sort buffer
-        # and fail with 1038 even when the VM has ample free RAM.
+        # 기존 네임스페이스/순번 인덱스를 순서대로 검사한다. 여기서 filesort를 허용하면
+        # 큰 JSON 값이 연결별 작은 정렬 버퍼에 복사되어 VM에 사용 가능한 RAM이
+        # 충분하더라도 1038 오류가 발생할 수 있다.
         rows = self._execute(f"SELECT payload FROM {self._kind(kind)} FORCE INDEX (ix_namespace_seq) WHERE namespace=%s ORDER BY seq",
                              (self.namespace,), fetch="all")
         return [self._decode(row[0]) for row in rows]
 
     def recent_pipeline_summary(self, limit=100):
-        from .pipeline_projection import expression, summary, validate_limit
-        validate_limit(limit)
-        rows = self._execute(f"SELECT {expression('mysql')} FROM pq_pipeline_status FORCE INDEX (ix_namespace_seq) "
-            "WHERE namespace=%s ORDER BY seq DESC LIMIT %s", (self.namespace,limit), fetch='all')
-        return [summary(row[0]) for row in reversed(rows)]
+        from .pipeline_summary import recent
+        return recent(self, limit)
 
     def recent(self, kind: str, limit: int = 2000) -> list[dict]:
         table = self._kind(kind)
@@ -445,13 +472,8 @@ class MySQLRepository:
                 self.record("positions", value)
 
     def recent_llm_attempts(self, limit=500):
-        """Keep namespace isolation and filter prechecks before the display limit."""
-        if type(limit) is not int or not 1 <= limit <= 10000:
-            raise ValueError('요청 조회 개수는 1~10000 정수여야 합니다.')
-        rows = self._execute("SELECT payload FROM pq_llm_calls FORCE INDEX (ix_namespace_seq) WHERE namespace=%s "
-            "AND JSON_EXTRACT(payload,'$.network_attempted')=CAST('true' AS JSON) "
-            "ORDER BY seq DESC LIMIT %s",(self.namespace,limit),fetch='all')
-        return [self._decode(row[0]) for row in reversed(rows)]
+        from .llm_attempt_index import recent
+        return recent(self, limit)
 
     def save_state(self, state: dict) -> None:
         payload = self._json(state)
@@ -487,6 +509,31 @@ class MySQLRepository:
         result = decode(row[0], ORDER) if row else None
         return result or None
 
+    def load_dashboard_orders(self, client_ids, *, recovery_state=False) -> dict[str, dict]:
+        """표시할 체결의 주문 사유만 묶어 읽으며 주문 원본 전체는 반환하지 않는다."""
+        from .dashboard_projection import ORDER, expression, decode
+        ids = list(dict.fromkeys(client_ids))
+        if len(ids) > 2000 or any(not isinstance(key, str) or not 1 <= len(key) <= 200 for key in ids):
+            raise ValueError('표시할 주문 식별자 범위를 확인하세요.')
+        found = {}
+        for start in range(0, len(ids), 100):
+            batch = ids[start:start + 100]
+            placeholders = ','.join('%s' for _ in batch)
+            if recovery_state:
+                rows = self._execute(f"SELECT record_id,{expression(ORDER, 'mysql')} FROM "
+                    "(SELECT keys_list.record_id,JSON_EXTRACT(state.payload,CONCAT('$.broker.orders.',"
+                    "JSON_QUOTE(keys_list.record_id))) AS payload FROM pq_engine_state AS state "
+                    "JOIN JSON_TABLE(%s,'$[*]' COLUMNS "
+                    "(record_id VARCHAR(200) PATH '$')) AS keys_list ON TRUE "
+                    "WHERE state.namespace=%s) AS selected_orders",
+                    (json.dumps(batch), self.namespace), fetch='all')
+            else:
+                rows = self._execute(f"SELECT record_id,{expression(ORDER, 'mysql')} FROM pq_orders "
+                    f"WHERE namespace=%s AND record_hash IN ({placeholders})",
+                    (self.namespace, *(sha256(key.encode()).digest() for key in batch)), fetch='all')
+            found.update({row[0]: value for row in rows if (value := decode(row[1], ORDER))})
+        return found
+
     @staticmethod
     def _control_name(name: str):
         if not isinstance(name, str) or not 1 <= len(name) <= 191:
@@ -508,7 +555,7 @@ class MySQLRepository:
         return self._decode(row[0]) if row else default
 
     def update_control(self, name: str, update, default=None):
-        """Lock the namespace/key before reading so independent connections cannot lose updates."""
+        """독립적인 연결 사이에서 갱신이 유실되지 않도록 읽기 전에 네임스페이스/키를 잠근다."""
         self._control_name(name)
         with self.transaction():
             self._execute("INSERT INTO pq_controls(namespace,name,payload) VALUES(%s,%s,%s) "
@@ -536,7 +583,8 @@ class MySQLRepository:
 
     def storage_stats(self) -> dict:
         names = tuple("pq_" + kind for kind in self.kinds) + ("pq_engine_state", "pq_controls")
-        physical_names = names + ("sq_financial_ledger", "sq_schema_versions", "sq_research_retention_meta")
+        physical_names = names + ("sq_financial_ledger", "sq_schema_versions", "sq_research_retention_meta",
+                                  "sq_pipeline_summary", "sq_llm_attempt_index")
         placeholders = ",".join(["%s"] * len(physical_names))
         rows = self._execute("SELECT TABLE_NAME,TABLE_ROWS,DATA_LENGTH,INDEX_LENGTH FROM information_schema.TABLES "
             f"WHERE TABLE_SCHEMA=%s AND TABLE_NAME IN ({placeholders}) ORDER BY TABLE_NAME",

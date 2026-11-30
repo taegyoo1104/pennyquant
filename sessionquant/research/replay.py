@@ -178,8 +178,8 @@ def replay_recording(bundle, db_path, *, strategy=None, policy='baseline', use_n
                     if guard_version is not None and (type(guard_version) is not int or guard_version != 1):
                         raise ValueError('지원하지 않는 매수 실행 검사 기록 버전입니다.')
                     if guard_versions.get(row['run_id']) == 1 or guard_version == 1:
-                        # Missing/null evidence in a guarded run is not the old
-                        # explicitly disabled contract. It must block buys.
+                        # 보호 조건이 적용된 실행에서 근거가 누락되거나 null이면 과거의
+                        # 명시적으로 비활성화한 규약과는 다르다. 매수를 차단해야 한다.
                         engine.execution_guard.recorded = data.get('execution_checks')
                         if engine.execution_guard.recorded is None:
                             engine.execution_guard.recorded = {}

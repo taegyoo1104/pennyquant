@@ -1,8 +1,9 @@
-"""Saved retention observations; rendering never queries or changes the database."""
-from datetime import datetime, timedelta, timezone
+"""저장된 보관 관측값이며 화면을 그릴 때 데이터베이스를 조회하거나 변경하지 않는다."""
+from datetime import datetime, timezone
 import math
 
 from ..models import utc
+from .time_display import timestamp
 
 
 KINDS = {
@@ -46,10 +47,7 @@ def _duration(seconds):
 
 
 def _timestamp(value):
-    try:
-        return utc(value).astimezone(timezone(timedelta(hours=9))).strftime('%m.%d %H:%M:%S KST')
-    except (ValueError, TypeError, AttributeError, OverflowError):
-        return '미확인'
+    return timestamp(value) if value else '미확인'
 
 
 def _age(value, now):
@@ -80,7 +78,7 @@ def observation_status(observation):
 
 
 def retention_summary(report, now=None):
-    """Keep pass completion, measured backlog and missing observations distinct."""
+    """처리 회차의 완료·측정된 미처리량·관측 누락을 구분한다."""
     report = _mapping(report)
     now = now or datetime.now(timezone.utc)
     observed = _mapping(report.get('observability'))

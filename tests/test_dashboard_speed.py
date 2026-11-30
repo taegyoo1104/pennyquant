@@ -1,4 +1,4 @@
-"""Exercise the deployed file entry point, rather than importing its renderer."""
+"""렌더러를 가져오는 대신 배포된 파일 진입점을 실행해 검증한다."""
 from contextlib import closing
 from pathlib import Path
 

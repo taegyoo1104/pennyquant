@@ -1,4 +1,4 @@
-# USD example, not a KRW/USD exchange-rate quote. Paper mode only.
+# USD 기준 예시이며 KRW/USD 환율 시세가 아니다. 모의 모드 전용이다.
 initial_cash: 70.0
 mode: paper
 risk_per_trade: 0.01
@@ -23,8 +23,8 @@ min_relative_volume: 3.0
 min_dollar_volume: 2000000
 max_drawdown_from_high: 0.12
 fee_bps: 10.0
-# Standard API commission estimate, not stock-collection promotions.
-# Confirm the current account fee schedule before real orders.
+# 주식 모으기 행사 요율이 아닌 표준 API 수수료 추정치다.
+# 실제 주문 전에 현재 계좌의 수수료표를 확인한다.
 fee_model: toss_us
 commission_buy_bps: 10.0
 commission_sell_bps: 10.0

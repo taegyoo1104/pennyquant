@@ -1,4 +1,4 @@
-"""News cannot consume the briefing slice or bypass total/monthly limits."""
+"""뉴스가 브리핑 할당량을 소모하거나 총 한도와 월별 한도를 우회할 수 없다."""
 from datetime import datetime, timedelta
 
 import httpx

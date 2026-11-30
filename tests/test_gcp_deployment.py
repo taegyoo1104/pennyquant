@@ -11,6 +11,20 @@ import pytest
 DEPLOY=Path(__file__).parents[1]/'deploy'/'gcp'
 
 
+def install_backup_capacity_fixture(deploy, data, etc):
+    """단계별 테스트에 알려진 디스크 용량을 제공하며, 공간 부족 보호 검사는 별도로 테스트한다.
+
+    실제 용량 알고리즘은 그대로 실행한다. 이 작은 픽스처가 덤프/검증/업로드 단계에
+    도달하도록 호스트에 따라 달라지는 여유 공간 관측값만 고정한다.
+    """
+    (deploy/'backup_capacity_impl.py').write_text((DEPLOY/'backup_capacity.py').read_text().replace(
+        '/var/lib/sessionquant', str(data)).replace('/etc/sessionquant', str(etc)))
+    (deploy/'backup_capacity.py').write_text(
+        'import backup_capacity_impl as capacity\n'
+        'capacity.free_bytes = lambda path: 10 * capacity.GIB\n'
+        'raise SystemExit(capacity.main())\n')
+
+
 def uploader():
     spec=importlib.util.spec_from_file_location('upload_backup',DEPLOY/'upload_backup.py')
     module=importlib.util.module_from_spec(spec)
@@ -56,12 +70,12 @@ def executable(path,body):
 
 
 def install_lifecycle_lock(root, lock):
-    """Exercise the production lock while confining its file to the fixture."""
+    """잠금 파일을 픽스처 내부로 제한하면서 운영 잠금을 검증한다."""
     deploy = root/'deploy/gcp'
     deploy.mkdir(parents=True, exist_ok=True)
     (deploy/'lifecycle_lock.sh').write_text((DEPLOY/'lifecycle_lock.sh').read_text().replace(
         '/run/sessionquant-lifecycle.lock', str(lock)))
-    # File-only progress UI is tested with the real script separately.
+    # 파일만 사용하는 진행 상황 UI는 실제 스크립트로 별도 테스트한다.
     (deploy/'maintenance_ui.sh').write_text('exit 0\n')
 
 
@@ -82,7 +96,7 @@ def test_close_saves_backs_up_and_opens_inspection_without_poweroff(tmp_path,fai
     executable(root/'deploy/gcp/inspect.sh','echo inspection >> "$CALLS"\n')
     (root/'deploy/gcp'/'nightly_checkpoint.py').write_text('pass\n')
     script=tmp_path/'stop.sh'
-    # The disposable copy cannot execute host poweroff or access production paths.
+    # 일회용 복사본은 호스트 전원 종료를 실행하거나 운영 경로에 접근할 수 없다.
     body=(DEPLOY/'stop.sh').read_text().replace('/opt/sessionquant',str(root)).replace('/run/sessionquant-update.lock',str(tmp_path/'update.lock')).replace(
         '/run/sessionquant-stop.lock',str(tmp_path/'stop.lock')).replace('/usr/bin/systemctl',str(bindir/'systemctl')).replace(
         '/etc/sessionquant',str(tmp_path/'etc'))
@@ -106,7 +120,8 @@ def test_close_saves_backs_up_and_opens_inspection_without_poweroff(tmp_path,fai
 
 
 @pytest.mark.skipif(os.name=='nt',reason='GCE Linux shell scripts')
-@pytest.mark.parametrize('delay,error,started',[(7200,False,True),(0,False,False),(0,True,False)])
+@pytest.mark.parametrize('delay,error,started',[(7200,False,True),(900,False,True),
+                                             (899,False,False),(0,False,False),(0,True,False)])
 def test_start_arms_shutdown_before_starting_app(tmp_path,delay,error,started):
     root=tmp_path/'repo';root.mkdir()
     (root/'deploy/gcp').mkdir(parents=True)
@@ -117,8 +132,9 @@ def test_start_arms_shutdown_before_starting_app(tmp_path,delay,error,started):
     executable(bindir/'docker',f'echo "docker $*" >> "$CALLS"\nif [[ "$1" == run ]]; then echo {delay}; exit {int(error)}; fi\n')
     executable(bindir/'systemctl','echo "systemctl $*" >> "$CALLS"\nif [[ "$1" == is-active ]]; then exit 3; fi\n')
     executable(bindir/'systemd-run','echo "timer $*" >> "$CALLS"\n')
-    # Use a known monotonic epoch plus the requested delay; storage is separate.
-    executable(bindir/'python3','if [[ "$1" == - ]]; then echo "$((1000000000 + $2 * 1000000))"; fi\n')
+    # 알려진 단조 시계 기준 시각에 요청한 지연을 더하며, 저장소는 별도로 다룬다.
+    executable(bindir/'python3','if [[ "$1" == - ]]; then echo "$((1000000000 + $2 * 1000000))"; '
+               'elif [[ "$1" == deploy/gcp/auto_operating.py ]]; then echo operating-$2 >> "$CALLS"; fi\n')
     script=tmp_path/'start.sh'
     script.write_text((DEPLOY/'start.sh').read_text().replace('/opt/sessionquant',str(root))
                       .replace('/etc/sessionquant', str(tmp_path/'etc')))
@@ -129,8 +145,10 @@ def test_start_arms_shutdown_before_starting_app(tmp_path,delay,error,started):
     apps=[i for i,line in enumerate(lines) if ' up -d --wait' in line and not line.endswith(' db')]
     assert len(timers)==(2 if started else 0) and bool(apps) is started
     assert ('inspection' in lines) is (not started)
+    assert ('operating-mark' in lines) is started
     if started:
         assert timers[-1]<apps[0]
+        assert lines.index('operating-mark') > apps[0]
         for index,seconds in zip(timers,(delay,72000)):
             assert f'--on-boot={1_000_000_000+seconds*1_000_000}us' in lines[index]
             assert '--on-active' not in lines[index]
@@ -203,8 +221,7 @@ if [[ "$FAILURE" == dump ]]; then exit 1; fi
     (deploy/'upload_backup.py').write_text('import os; raise SystemExit(int(os.environ["FAILURE"]=="upload"))')
     shutil.copyfile(DEPLOY/'package_backup.py',deploy/'package_backup.py')
     (data/'mysql').mkdir(exist_ok=True)
-    (deploy/'backup_capacity.py').write_text((DEPLOY/'backup_capacity.py').read_text().replace(
-        '/var/lib/sessionquant',str(data)).replace('/etc/sessionquant',str(etc)))
+    install_backup_capacity_fixture(deploy, data, etc)
     body=(DEPLOY/'backup.sh').read_text().replace('/opt/sessionquant',str(root)).replace(
         '/var/lib/sessionquant',str(data)).replace('/etc/sessionquant',str(etc)).replace(
         '/run/sessionquant-backup.lock',str(tmp_path/'backup.lock'))
@@ -353,7 +370,7 @@ def test_docker_grace_allows_slow_listener_without_hiding_probe_failures(tmp_pat
     import yaml
     name='sq-startup-'+uuid.uuid4().hex[:12]
     health=yaml.safe_load((DEPLOY/'compose.yaml').read_text())['services']['app']['healthcheck']
-    # Same HTTP probe, accelerated time scale. No host ports, mounts, or network.
+    # 동일한 HTTP 점검을 가속된 시간 척도로 실행한다. 호스트 포트, 마운트, 네트워크는 사용하지 않는다.
     health.update(start_period='8s' if grace else '0s',interval='1s',timeout='1s',retries=2)
     server='''import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -382,8 +399,8 @@ def test_container_profile_is_one_argument_and_default_is_unchanged(tmp_path,pro
     import json
     import yaml
     command=yaml.safe_load((DEPLOY/'compose.yaml').read_text())['services']['app']['command']
-    # Compose emits a single dollar for $$. Exercise the resulting POSIX shell
-    # command with a disposable Python stub, without Docker or production env.
+    # Compose는 $$를 달러 기호 하나로 출력한다. 생성된 POSIX 셸 명령을
+    # Docker나 운영 환경 없이 일회용 Python 스텁으로 검증한다.
     stub=tmp_path/'python'
     stub.write_text('#!/usr/bin/env python3\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n')
     stub.chmod(0o755)

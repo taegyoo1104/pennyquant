@@ -1,7 +1,7 @@
-"""Read-only, bounded probe of the next research-events retention page.
+"""다음 리서치 이벤트 보존 정책 처리 페이지를 제한된 범위에서 읽기 전용으로 검사한다.
 
-Run with the installed app's Python and environment. No schema initialization,
-retention invocation, engine lease, provider calls, or persisted report writes.
+설치된 앱의 Python과 환경에서 실행한다. 스키마 초기화, 보존 정책 처리 호출,
+엔진 사용권 획득, 제공자 호출, 보고서 영구 저장은 수행하지 않는다.
 """
 from contextlib import closing
 from dataclasses import replace
@@ -36,7 +36,7 @@ def diagnose(repo, *, clock=monotonic, emit=None):
                 emit(entry)
 
     try:
-        # Session-local settings only. MySQL itself rejects persistent writes.
+        # 현재 세션에만 적용되는 설정을 사용하며 MySQL 자체가 영구 쓰기를 거부한다.
         repo._execute("SET SESSION TRANSACTION READ ONLY")
         repo._execute("SET SESSION max_execution_time=3000")
         repo._execute("SET SESSION lock_wait_timeout=3")
@@ -67,7 +67,7 @@ def diagnose(repo, *, clock=monotonic, emit=None):
             stamp = utc(position[0]).replace(tzinfo=None)
             after = " AND (captured_at>%s OR (captured_at=%s AND seq>%s))"
             params += [stamp, stamp, int(position[1])]
-        # Exact maintenance page when <=200; larger policies are deliberately sampled.
+        # 200 이하이면 실제 유지보수 페이지를 그대로 읽으며, 더 큰 정책은 의도적으로 표본만 확인한다.
         limit = min(policy.batch_size, 200)
         params.append(limit)
         query = ("SELECT /*+ MAX_EXECUTION_TIME(3000) */ seq,captured_at FROM pq_research_events "
@@ -85,7 +85,7 @@ def diagnose(repo, *, clock=monotonic, emit=None):
             if offset == 0:
                 report["payload_plan"] = read("payload_plan", "EXPLAIN " + query, values)
             try:
-                # Discard contents; only timings/counts leave the process.
+                # 내용은 폐기하고 시간과 개수만 프로세스 밖으로 내보낸다.
                 read("payload_page_" + str(offset//10 + 1), query, values)
             except Exception:
                 report["failed_ids"] = ids
@@ -99,7 +99,7 @@ def diagnose(repo, *, clock=monotonic, emit=None):
         report["status"] = "NOT_REPRODUCED_IN_PAGE" if keys else "NO_CANDIDATES"
     except Exception as exc:
         report.update(status="PROBE_STOPPED", error=type(exc).__name__, code=getattr(exc, "code", None))
-        # No original SQL/exception text, credentials, news bodies or trade payloads.
+        # 원본 SQL 및 예외 메시지, 인증정보, 뉴스 본문, 거래 데이터는 포함하지 않는다.
     report["elapsed_seconds"] = round(clock() - started, 3)
     return report
 

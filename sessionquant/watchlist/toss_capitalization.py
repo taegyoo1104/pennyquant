@@ -43,7 +43,7 @@ class TossMarketCapProvider:
             session = bounds[0].isoformat()
             if not self.us_catalog.ready(now):
                 await self.us_catalog.advance(read, limit=limit)
-                return False  # Preserve the per-cycle budget; caps start on the next advance.
+                return False  # 주기별 예산을 보존하며 시총 수집은 다음 진행 단계에서 시작한다.
         members = self.universe.members(now)
         digest = symbols_digest(members)
         started = self.state.get('started_at')

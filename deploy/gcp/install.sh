@@ -1,10 +1,10 @@
 #!/bin/bash
-# Run only inside the dedicated GCE VM, from /opt/sessionquant.
+# 전용 GCE VM의 /opt/sessionquant에서만 실행한다.
 set -Eeuo pipefail
 [[ $EUID == 0 ]] || { echo 'sudo로 실행하세요.' >&2; exit 1; }
 [[ ${1:-} =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] || { echo '사용법: sudo deploy/gcp/install.sh 백업버킷이름' >&2; exit 1; }
 [[ $(pwd) == /opt/sessionquant ]] || { echo '/opt/sessionquant에서 실행하세요.' >&2; exit 1; }
-# Refuse installation on the user's PC or an unrelated non-GCE machine.
+# 사용자 PC나 관련 없는 비 GCE 장비에는 설치하지 않는다.
 sq_machine=$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)
 [[ "$sq_machine" == 'Google Compute Engine' ]] || { echo 'GCE VM에서만 설치할 수 있습니다.' >&2; exit 1; }
 . /etc/os-release
@@ -47,7 +47,7 @@ if not db.exists():
 PY
 printf '%s\n' "$1" > /etc/sessionquant/backup-bucket
 chmod 600 /etc/sessionquant/*
-# The working tree may include operator changes; HEAD is only a reference.
+# 작업 트리에 운영자의 변경이 있을 수 있으므로 HEAD는 참고 정보일 뿐이다.
 sq_build_revision=$(git rev-parse HEAD 2>/dev/null || true)
 docker build --build-arg "SQ_BUILD_REVISION=$sq_build_revision" --build-arg SQ_BUILD_SOURCE=working_tree \
     -t sessionquant:local .

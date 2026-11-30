@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-time root setup. Passwords stay in stdin/root-only env files, never command arguments."""
+"""root 권한으로 수행하는 일회성 설정이다. 비밀번호는 표준 입력과 root 전용 환경 파일에만 두고 명령 인자로 전달하지 않는다."""
 import getpass
 import hashlib
 import os
@@ -31,7 +31,7 @@ def main():
     os.umask(0o077)
     if not os.isatty(0):
         raise SystemExit('비밀번호를 안전하게 입력할 수 있도록 PuTTY 터미널에서 직접 실행하세요.')
-    # Fail before rotating any credentials if a trading runtime is running.
+    # 거래 실행 환경이 실행 중이면 인증정보를 교체하기 전에 실패 처리한다.
     running = subprocess.check_output(COMPOSE+['ps', '--status', 'running', '--services', 'app'], text=True).strip()
     if running:
         command = subprocess.check_output(['docker', 'inspect', 'sessionquant-app-1', '--format', '{{json .Config.Cmd}}'], text=True).strip()
@@ -42,7 +42,7 @@ def main():
         raise SystemExit('비밀번호 길이 또는 일치 여부를 확인하세요.')
     salt = secrets.token_bytes(16)
     hashed = 'scrypt$'+salt.hex()+'$'+hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1).hex()
-    # Read non-secret resolved namespace from the app image, without printing credentials.
+    # 인증정보를 출력하지 않고 앱 이미지에서 확정된 비밀이 아닌 네임스페이스를 읽는다.
     ns = subprocess.check_output(COMPOSE+['run', '--rm', '--no-deps', '-T', 'app', 'python', '-c',
         'import os; print(os.environ.get("SQ_DB_NAMESPACE", ""))'], text=True).strip()
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', ns):
@@ -51,7 +51,7 @@ def main():
     if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,63}', database):
         raise SystemExit('DB 이름을 확인하세요.')
     viewer_password = secrets.token_hex(32)
-    # Fixed identity, SELECT only; revoke stale privileges on setup/rekey.
+    # 고정된 계정에 SELECT만 허용하며 설정 또는 키 교체 시 오래된 권한을 회수한다.
     sql = ("CREATE USER IF NOT EXISTS 'sq_public_viewer'@'%' IDENTIFIED BY '"+viewer_password+"';\n"
            "ALTER USER 'sq_public_viewer'@'%' IDENTIFIED BY '"+viewer_password+"' WITH MAX_USER_CONNECTIONS 4;\n"
            "REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'sq_public_viewer'@'%';\n")

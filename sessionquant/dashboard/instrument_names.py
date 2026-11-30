@@ -1,4 +1,4 @@
-"""Korean card labels; provider names first, local aliases for older snapshots."""
+"""한국어 카드 레이블이며 공급자 이름을 우선하고 이전 스냅숏에는 로컬 별칭을 사용한다."""
 import re
 
 KOREAN_NAMES = {

@@ -1,4 +1,4 @@
-"""Bounded, task-local timings. Never retain arguments, SQL, URLs or response bodies."""
+"""작업별로 보관량을 제한한 시간 측정. 인수·SQL·URL·응답 본문은 보관하지 않는다."""
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -59,7 +59,7 @@ def measure(name):
 
 @contextmanager
 def database_query(sql, kinds):
-    """Retain only allowlisted operation/table categories, never SQL or values."""
+    """허용된 작업·테이블 분류만 보관하고 SQL이나 실제 값은 보관하지 않는다."""
     active = ACTIVE.get()
     if active is None:
         yield

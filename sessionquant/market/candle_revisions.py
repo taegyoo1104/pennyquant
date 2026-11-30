@@ -1,7 +1,7 @@
-"""Resolve raw Toss minute revisions from repeated, time-ordered observations.
+"""시간순으로 반복된 관측을 사용해 토스 원본 분봉의 수정 충돌을 해소한다.
 
-Original versions remain stored. A resolution is visible only after its second
-confirmation; this is provider consistency evidence, not exchange finality.
+원래 버전은 저장된 상태로 남긴다. 두 번째 확인 이후에만 해소 결과를 노출하며
+이는 공급자의 일관성에 대한 근거이지 거래소의 최종 확정 근거는 아니다.
 """
 from collections import defaultdict
 from datetime import timedelta
@@ -39,7 +39,7 @@ def selected_version(rows, now):
 
 
 def retain_observation(rows, bar):
-    """Normal duplicates cost no storage; retain bounded evidence for conflicts."""
+    """일반적인 중복은 저장 공간을 쓰지 않으며 충돌에 대해서만 제한된 근거를 보존한다."""
     same = [b for b in rows if value_key(b) == value_key(bar)]
     if not same:
         return True
@@ -67,11 +67,11 @@ def grouped_minutes(bars):
 
 
 def ordered_observations(groups, bars):
-    """Keep contradictory rows from the SAME response; they are not confirmations.
+    """같은 응답에 포함된 상충하는 행은 확인 근거가 아니므로 그대로 유지한다.
 
-Forward changed values first so a formerly duplicate value at the same receipt
-is retained as contradictory evidence by downstream ingestion too.
-"""
+    변경된 값을 먼저 전달하여 같은 수신 시각에 중복으로 취급되던 값도
+    후속 수집 처리에서 상충하는 근거로 보존되도록 한다.
+    """
     last = {key:value_key(max(rows,key=lambda b:b.received_at)) for key,rows in groups.items() if rows}
     return sorted(bars, key=lambda b:(b.received_at,b.symbol,b.timestamp,
                                       value_key(b)==last.get((b.symbol,b.timestamp))))

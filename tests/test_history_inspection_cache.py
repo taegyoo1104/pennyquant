@@ -1,4 +1,4 @@
-"""Completed history survives restart; content changes always invalidate coverage."""
+"""완료된 이력은 재시작 후에도 유지되며, 내용이 바뀌면 항상 충족 범위를 무효화한다."""
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
@@ -63,7 +63,7 @@ async def test_direct_db_changes_invalidate_only_changed_day(tmp_path,change):
         row=repo.get_record(KIND,key)
         if change=='missing':row['bars'].pop(10)
         if change=='conflict':row['bars'].append({**row['bars'][10],'volume':999})
-        # Bypass HistoryStore and Repository mutations, preserving stored quality flags.
+        # 저장된 품질 플래그를 유지하면서 HistoryStore와 Repository의 변경 경로를 우회한다.
         if change=='deleted':repo.db.execute('DELETE FROM market_history_sessions WHERE record_id=?',(key,))
         else:repo.db.execute('UPDATE market_history_sessions SET payload=? WHERE record_id=?',(json.dumps(row),key))
         repo.db.commit()
@@ -120,7 +120,7 @@ def test_future_receipt_clock_and_exchange_bounds_never_reuse_bad_proof(tmp_path
         cache=HistoryInspections(repo)
         quality,reason=cache.inspect(store,'AAPL',day,opened,closed,SUNDAY)
         assert quality['complete'] and reason is None
-        assert not cache.entries  # A hidden future correction could later invalidate coverage.
+        assert not cache.entries  # 숨겨진 미래 정정이 나중에 충족 범위를 무효화할 수 있다.
         quality,_=cache.inspect(store,'AAPL',day,opened,closed,SUNDAY+timedelta(hours=1))
         assert not quality['complete']
         repo.record(KIND,{**repo.get_record(KIND,record_id('AAPL',day)),'bars':[

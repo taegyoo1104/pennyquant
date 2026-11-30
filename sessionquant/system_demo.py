@@ -1,4 +1,4 @@
-"""Offline integration fixture, visibly synthetic and incapable of live orders."""
+"""합성임을 명확히 표시하며 실제 주문을 할 수 없는 오프라인 통합 검사용 데이터."""
 from __future__ import annotations
 
 from dataclasses import replace

@@ -18,7 +18,7 @@ from test_realtime_paper import observed, NOW as ENGINE_NOW  # noqa: F401
 def test_submission_fills_on_current_ask_with_costs_without_waiting_for_new_quote():
     broker=PaperBroker()
     book=quote(-1,ask='105')
-    # The engine has already used this fresh book for valuation/strategy.
+    # 엔진은 이 최신 호가창을 이미 평가·전략에 사용했다.
     broker.process_quote(book,NOW)
     order=broker.submit_buy_with_quote(intent(),book,NOW)
     fill=broker.fills[0]
@@ -76,7 +76,7 @@ def test_partial_fill_does_not_reuse_depth_after_restart_and_keeps_original_dead
     assert len(broker.fills)==1
     assert broker.process_quote(quote(2,size=1))
     assert broker.orders['buy'].status=='filled' and broker.reconcile()['ok']
-    # A later add cannot replenish the same book's already used depth.
+    # 나중에 추가하더라도 같은 호가창에서 이미 사용한 잔량을 보충할 수는 없다.
     add=replace(intent('add',at=NOW+timedelta(seconds=2)),is_add=True)
     broker.submit_buy_with_quote(add,quote(2,size=1),NOW+timedelta(seconds=2))
     assert broker.orders['add'].filled_qty < D('.001')
@@ -90,7 +90,7 @@ def test_conflicting_or_older_book_and_preexisting_order_cannot_get_instant_fill
     broker.submit_buy_with_quote(intent(),quote(0,ask='101'),NOW)
     assert not broker.fills
     broker.submit_buy_with_quote(intent(),quote(1),NOW+timedelta(seconds=1))
-    assert not broker.fills  # Resubmission of the same ID is never another attempt.
+    assert not broker.fills  # 같은 ID로 다시 제출해도 별도 시도로 보지 않는다.
     broker=PaperBroker()
     broker.submit_order(intent())
     broker.submit_buy_with_quote(intent(),quote(0),NOW)
@@ -158,7 +158,7 @@ def test_immediate_engine_still_checks_actual_clock_at_fill(observed):
     now=ENGINE_NOW+timedelta(seconds=2)
     feed,clock,delivery=receiver(now)
     engine.quote_entry_guard=lambda s,t:delivery.entry_allowed(s,t,known_quotes=engine.market.quotes)
-    # Permission at submission does not authorize a fill after a processing stall.
+    # 제출 당시의 허용 상태가 처리 지연 후의 체결까지 허용하지는 않는다.
     checks=iter([now,now+timedelta(seconds=11)])
     engine.execution_guard.clock=lambda:next(checks)
     offer(feed,replace(book,timestamp=now,received_at=now))

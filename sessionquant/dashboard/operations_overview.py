@@ -11,7 +11,7 @@ def _count(value):
 
 
 def home_focus(data, view, now):
-    """An older watchlist must not outlive the engine's current heartbeat label."""
+    """이전 감시목록을 엔진의 현재 하트비트 표시보다 오래 유효한 것으로 표시하지 않는다."""
     from .home_cards import focus_cards
     from ..market.close_display import closed_market
     if closed_market(now):
@@ -140,6 +140,8 @@ def render_operations(data, view, path, *, panel=None):
     st.markdown('<div class="sq-hero"><div><h1>SESSIONQUANT</h1>'
         '<p>'+escape(market_hours_label(now))+'</p></div>'
         '<span class="sq-pill">모의매매</span></div>', unsafe_allow_html=True)
+    from .session_hours import session_hours_html
+    st.markdown(session_hours_html(now), unsafe_allow_html=True)
     from .access import is_admin, can_browse, shared_dashboard
     if not is_admin():
         st.caption('공개 조회 · 실제 시세 기반 모의매매')
@@ -177,7 +179,7 @@ def render_operations(data, view, path, *, panel=None):
         for column, card in zip(summary[:2], cards):
             with column:
                 st.metric(card['label'], card['value'], help=card.get('help'))
-                # The concise home still distinguishes saved records from live data.
+                # 간결한 홈 화면에서도 저장된 기록과 실시간 데이터를 구분한다.
                 st.caption(card['detail'])
         summary[2].metric('모의 총자산',usd(account.get('equity')),help='마지막 저장 장부 기준입니다. 새 시세를 받기 전에는 이전 평가가 남아 있을 수 있습니다.')
         summary[3].metric('매수 가능 금액',usd(cash-reserved) if cash is not None and reserved is not None else '—')
@@ -213,6 +215,8 @@ def render_operations(data, view, path, *, panel=None):
         st.markdown(focus_cards_html(focus), unsafe_allow_html=True)
     if not closed and data.context.get('strategy') == 'pullback_simple':
         st.caption('눌림목 전략 · 상승 → 잠시 조정 → 반등 확인 순서로 살펴봅니다. 조건을 충족해도 주문 제한에 따라 기다릴 수 있습니다.')
+    from .symbol_detail import render_symbol_details
+    render_symbol_details(data, focus, path, now=now)
     st.markdown('<div class="sq-section"><h2>보유 종목</h2><p>모의 장부 기준</p></div>', unsafe_allow_html=True)
     if view['positions']:
         holdings = ''.join('<div class="sq-holding"><strong>'+escape(str(r['종목']))+'</strong>'
@@ -233,7 +237,7 @@ def render_operations(data, view, path, *, panel=None):
     else:
         st.caption('조회 범위에 모의 체결 기록이 없습니다.')
     from .trade_cards import render_trade_history
-    render_trade_history(data)
+    render_trade_history(data, path=path)
     if not can_browse():
         if panel is None:
             render_home_news(data)
@@ -248,7 +252,7 @@ def render_operations(data, view, path, *, panel=None):
 
 
 def render_home_news(data):
-    """Slow news fragment: one saved AI explanation, optional collection details."""
+    """느린 주기로 갱신되는 뉴스 조각이다. 저장된 AI 설명 하나와 선택적 수집 세부정보를 표시한다."""
     import streamlit as st
     from .explanation_panel import render_explanation_summary
     from .overview import link

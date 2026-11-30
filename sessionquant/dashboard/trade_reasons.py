@@ -1,4 +1,4 @@
-"""Read the recorded cause of a sale; never infer it from losses or later signals."""
+"""저장된 매도 원인을 읽으며 손실이나 이후 신호로 추정하지 않는다."""
 
 SELL_REASONS = {
     'stop_loss':'손절 기준 가격 도달',
@@ -100,7 +100,7 @@ def order_cancellation_details(row):
 
 
 def execution_reasons(rows, *, orders=(), state=None):
-    """An older fill may use its exact order ID, symbol and side from this ledger."""
+    """이전 체결은 이 장부에 있는 정확한 주문 ID·종목·매수매도 구분을 사용할 수 있다."""
     by_order = {}
     stored = ((state or {}).get('broker') or {}).get('orders') or {}
     for order in [*orders, *(stored.values() if isinstance(stored,dict) else [])]:

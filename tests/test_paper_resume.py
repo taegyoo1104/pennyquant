@@ -1,4 +1,4 @@
-"""Operator stop may resume only after liquidation; ledger and risk limits survive."""
+"""운영자 중지 후에는 청산을 마쳐야만 재개할 수 있으며 원장과 위험 한도는 유지된다."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
@@ -22,7 +22,7 @@ def test_stop_then_confirmed_resume_preserves_ledger_signals_and_risk_halt(tmp_p
         before=deepcopy(engine.broker.to_state());signals=set(engine.consumed_signals)
         engine.broker.halted=True
         command=request_command(repo,'start',run_id=state['run_id'],environment='PAPER_LOCAL',now=entry+timedelta(seconds=2))
-        assert not state['running']  # Clicking only queues; engine owns the transition.
+        assert not state['running']  # 클릭은 요청을 대기열에 넣기만 하며, 상태 전환은 엔진이 담당한다.
         engine.apply_batch([],entry+timedelta(seconds=2))
         after=engine.broker.to_state()
         assert state['running'] and not state['draining'] and state['status']=='RUNNING'
@@ -56,7 +56,7 @@ def test_engine_rechecks_liquidation_even_if_stale_stopped_screen_queues_resume(
         enqueue(repo,'start',run_id=state['run_id'],now=entry)
         engine.apply_batch(events,entry)
         assert engine.broker.get_open_orders()
-        # A stale UI projection must never override the engine's current open orders.
+        # 오래된 UI 투영값이 엔진의 현재 미체결 주문을 덮어써서는 안 된다.
         state.update(status='STOPPED',running=False,draining=True);repo.set_control(KEY,state)
         command=request_command(repo,'start',run_id=state['run_id'],environment='PAPER_LOCAL',now=entry+timedelta(seconds=1))
         engine.apply_batch([],entry+timedelta(seconds=1))

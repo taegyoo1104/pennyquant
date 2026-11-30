@@ -3,7 +3,7 @@ from ..market.reporting import current_report
 
 
 def quality_observation_fields(item, now):
-    """Historical diagnostics only. No retained value is a trading input."""
+    """과거 진단 전용이다. 보관된 값은 매매 입력으로 사용하지 않는다."""
     from ..models import utc
     from .session_app import timestamp
     received, quote, lag, age = None, None, None, None
@@ -189,7 +189,7 @@ def database_rows(snapshot):
 
 
 def watchlist_rvol_rows(view, now=None):
-    """Keep stale observations visible as history; never re-enable trading values."""
+    """오래된 관측값은 이력으로 계속 표시하며 매매 입력값으로 다시 활성화하지 않는다."""
     from datetime import datetime, timezone
     from ..models import utc
     from ..market.history import current_view

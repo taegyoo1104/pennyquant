@@ -1,4 +1,4 @@
-"""Display-only precision for saved performance; never rewrite financial records."""
+"""저장된 성과의 표시 정밀도만 조정하며 금융 기록을 다시 쓰지 않는다."""
 from decimal import Decimal, InvalidOperation, ROUND_DOWN, localcontext
 from datetime import date, datetime
 import re
@@ -44,7 +44,7 @@ def _money(value, *, signed=False):
 
 
 def daily_performance_points(rows, now):
-    """One latest saved point per US ledger date, not a sampled intraday curve."""
+    """장중 곡선을 표본 추출하는 대신 미국 장부 날짜별로 마지막 저장값 하나를 사용한다."""
     from .session_app import decimal_value
     ny, seoul = ZoneInfo('America/New_York'), ZoneInfo('Asia/Seoul')
     latest = {}
@@ -78,7 +78,7 @@ def daily_performance_points(rows, now):
             '하루 시작 자산':_money(base),
             '누적 실현손익':_money(row.get('realized_pnl'), signed=True),
             '신규 매수 중지':'예' if row.get('halted') is True else '아니요' if row.get('halted') is False else '—',
-            '마지막 기록':at.astimezone(seoul).strftime('%Y-%m-%d %H:%M:%S')})
+            '마지막 기록':at.astimezone(seoul).strftime('%Y-%m-%d %H:%M')})
     return points
 
 
@@ -92,7 +92,7 @@ def daily_performance_rows(points):
 def daily_chart_spec(field):
     money = field == '총자산'
     digits = "format((datum.value < 0 ? ceil(datum.value * 100) : floor(datum.value * 100)) / 100, '.2f')"
-    # The heading is a normal Streamlit element, outside the canvas clipping box.
+    # 제목은 캔버스의 잘림 영역 밖에 있는 일반 Streamlit 요소이다.
     spec = {'height':220, 'padding':{'left':12,'right':12,'top':12,'bottom':12},
         'mark':{'type':'line','point':True,'color':'#7ec8ff','invalid':'break-paths-show-domains'} if money else {'type':'bar','size':24},
         'encoding':{

@@ -1,7 +1,7 @@
-"""One-use handoff from a still-running updater to systemd start.
+"""아직 실행 중인 업데이트 프로그램에서 systemd 시작 단계로 한 번만 인계한다.
 
-This is not a retention completion or backup-reuse proof. It only prevents a
-second cleanup attempt in the same update/start operation, including PARTIAL.
+보존 정책 처리 완료나 백업 재사용을 입증하지는 않는다. PARTIAL 결과를 포함해
+동일한 업데이트 및 시작 작업에서 정리를 두 번 시도하지 않도록 할 뿐이다.
 """
 import fcntl
 import hashlib
@@ -22,7 +22,7 @@ UPDATE_LOCK = Path('/run/sessionquant-update.lock')
 
 
 def process_identity(pid):
-    # Fields after the parenthesized comm start at field 3; starttime is 22.
+    # 괄호로 묶인 comm 뒤는 3번째 필드부터 시작하며 starttime은 22번째 필드다.
     value = Path(f'/proc/{pid}/stat').read_text()
     return value[value.rindex(')') + 2:].split()[19]
 
@@ -30,8 +30,8 @@ def process_identity(pid):
 def fingerprint():
     paths = [ETC / 'app.env', ETC / 'db.env', ETC / 'backup-status',
              DATA / 'startup-retention-last.json']
-    # Configuration may also be selected from the writable /app/data mount.
-    # Bound this check and refuse symlinks rather than follow files elsewhere.
+    # 쓰기 가능한 /app/data 마운트에서도 설정을 선택할 수 있다.
+    # 검사 범위를 제한하고 심볼릭 링크는 거부해 다른 위치의 파일을 따라가지 않는다.
     paths += sorted(APP_DATA.rglob('*'))
     values = {}
     total = 0
@@ -89,7 +89,7 @@ def consume():
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
             return False
         payload = json.loads(MARKER.read_text())
-        # Consume even an expired/invalid marker; it cannot authorize a later start.
+        # 만료되었거나 유효하지 않은 표시도 소비해 이후 시작을 허가하는 데 쓰이지 않게 한다.
         MARKER.unlink()
         if not (0 <= time.monotonic() - payload['at'] <= 120
                 and payload['boot'] == Path('/proc/sys/kernel/random/boot_id').read_text().strip()

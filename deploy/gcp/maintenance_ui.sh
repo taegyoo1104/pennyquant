@@ -1,5 +1,5 @@
 #!/bin/bash
-# File-only UI on the existing private/Tailscale port; no DB/API credentials.
+# 기존 비공개/Tailscale 포트에서 파일만 사용하는 UI다. DB/API 인증정보는 사용하지 않는다.
 set -Eeuo pipefail
 [[ $# == 1 && ( $1 == start || $1 == stop ) ]] || exit 1
 name=sessionquant-maintenance-ui
@@ -10,7 +10,7 @@ if docker container inspect "$name" >/dev/null 2>&1; then
 fi
 if [[ $1 == start ]]; then
     install -d -o 1000 -g 1000 -m 755 /var/lib/sessionquant/app/maintenance
-    # Never display a previous run as this run's completed work.
+    # 이전 실행 결과를 이번 실행에서 완료한 작업으로 표시하지 않는다.
     rm -f /var/lib/sessionquant/app/maintenance/progress.json
     docker run --rm -d --name "$name" --init --network host --read-only --tmpfs /tmp \
         --cap-drop ALL --security-opt no-new-privileges --log-opt max-size=5m --log-opt max-file=2 \

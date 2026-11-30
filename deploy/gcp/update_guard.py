@@ -1,4 +1,4 @@
-"""Read-only guard for an explicitly paused, flat Paper update during a session."""
+"""거래 시간 중 명시적으로 일시 중지한 포지션 없는 모의거래 환경의 업데이트를 위한 읽기 전용 보호 검사다."""
 import json
 import os
 import sys

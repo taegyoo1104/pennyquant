@@ -1,4 +1,4 @@
-"""Read a bounded SEC primary document after official ticker/CIK validation."""
+"""공식 티커·CIK를 검증한 뒤 SEC 주 문서를 제한된 범위에서 읽는다."""
 from __future__ import annotations
 
 from datetime import datetime, timezone

@@ -1,4 +1,4 @@
-"""Cold replay payloads must not turn optional growth statistics into cleanup failure."""
+"""캐시되지 않은 재생 페이로드 때문에 선택적 증가량 통계가 정리 실패로 이어지면 안 된다."""
 from dataclasses import asdict
 from datetime import timedelta
 import json
@@ -29,7 +29,7 @@ def observe(monkeypatch, *, count=12, batch_capacity=2, code=3024,
             if 'captured_at<' in sql:
                 return []
             if 'seq>%s' in sql:
-                assert 'payload' not in sql  # covering index lookup, no JSON reads
+                assert 'payload' not in sql  # 커버링 인덱스로 조회하며 JSON을 읽지 않는다.
                 return [(i,) for i in range(2, 2 + min(count, params[-1]))]
             assert 'FORCE INDEX (PRIMARY)' in sql
             ids = params[1:]
@@ -50,12 +50,12 @@ def observe(monkeypatch, *, count=12, batch_capacity=2, code=3024,
 
 def test_split_payloads_count_each_matching_row_once_and_keep_both_budgets(monkeypatch):
     report, obs, calls = observe(monkeypatch)
-    assert obs['generation']['rows_min'] == 8  # six matching survivors + two deleted
+    assert obs['generation']['rows_min'] == 8  # 조건에 맞는 잔존 항목 6개 + 삭제 항목 2개
     assert obs['generation']['exact'] is True
     assert obs['generation']['interval_seconds'] == 60
     assert obs['status'] == 'COMPLETE' and obs['generation_read_splits'] == 2
     assert obs['timings']['GENERATION_PAYLOAD']['timeouts'] == 2
-    assert report['observability']['observation_scanned'] == 25  # endpoint + keys + payloads
+    assert report['observability']['observation_scanned'] == 25  # 끝점 + 키 + 페이로드
     assert all(len(params) - 1 <= 10 for sql, params in calls if 'FORCE INDEX (PRIMARY)' in sql)
     assert 'PRIVATE' not in json.dumps(report)
 
