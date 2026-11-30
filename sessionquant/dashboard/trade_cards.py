@@ -42,7 +42,7 @@ def trade_cards_html(rows):
     return STYLE + '<div class="sq-trades">' + ''.join(cards) + '</div>'
 
 
-def render_trade_history(data):
+def render_trade_history(data, path=None):
     import streamlit as st
     from .trade_pages import MAX_PAGES, PAGE_SIZE, trade_page
     rows = execution_reasons(data.tables.get('executions', []), orders=data.tables.get('orders', []), state=data.state)
@@ -51,3 +51,6 @@ def render_trade_history(data):
     page = trade_page(rows, kind='executions', source_count=len(rows), scope='home')
     if page:
         st.markdown(trade_cards_html(page), unsafe_allow_html=True)
+    if path is not None:
+        from .order_timeline import render_order_timeline
+        render_order_timeline(data, path, scope='home')

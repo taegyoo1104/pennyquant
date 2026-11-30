@@ -56,6 +56,7 @@ SOURCE_LABELS = {
     'news_enrichments': '뉴스 원문 확인', 'news_schedule': '뉴스 수집 일정',
     'news_flow': '뉴스·AI 처리 요약', 'transaction': 'DB 조회 마무리',
     'latest_order': '최근 체결의 주문 사유',
+    'history_orders': '이전 체결의 주문 사유',
 }
 
 

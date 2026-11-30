@@ -16,6 +16,55 @@ import pytest
 pytestmark = pytest.mark.skipif(os.getenv("PQ_TEST_MYSQL") != "1", reason="requires opt-in real MySQL 8")
 
 
+def test_mysql_dashboard_query_deadline_and_order_reason_projection(mysql_repositories):
+    from sessionquant.database.dashboard_read import read_budget
+    from sessionquant.database.mysql_repository import MySQLRepositoryError
+    import json
+    repo, other = mysql_repositories(), mysql_repositories()
+    key = 'order-"quoted"-\\-apostrophe\''
+    order = {'intent': {'client_id': key, 'symbol': 'AAPL', 'side': 'sell', 'reason': 'stop_loss'},
+             'unused': 'x' * 1_000_000}
+    repo.import_record('orders', order, key)
+    repo.save_state({'broker': {'orders': {key: order}}})
+    other.import_record('orders', {**order, 'intent': {**order['intent'], 'reason': 'PRIVATE'}}, key)
+    with read_budget(repo):
+        for recovery_state in (False, True):
+            rows = repo.load_dashboard_orders([key], recovery_state=recovery_state)
+            assert rows[key]['intent'] == order['intent']
+            assert len(json.dumps(rows)) < 300
+    with pytest.raises(MySQLRepositoryError) as error:
+        with read_budget(repo, seconds=0.1):
+            repo._execute('SELECT SUM(SLEEP(1)) FROM pq_orders WHERE namespace=%s', (repo.namespace,), fetch='one')
+    assert error.value.code == 3024
+    assert repo._execute('SELECT 1', fetch='one') == (1,)
+
+
+def test_mysql_dashboard_detail_exact_lookup_bounds_source_and_projection(mysql_repositories, monkeypatch):
+    from hashlib import sha256
+    import json
+    from sessionquant.dashboard import detail_read
+    from sessionquant.database.dashboard_read import read_budget
+    repo, other = mysql_repositories(), mysql_repositories()
+    key = 'toss:1m:raw:AAPL:2026-11-25'
+    source = {'id': key, 'symbol': 'AAPL', 'session': '2026-11-25',
+              'bars': [{'timestamp': '2026-11-25T14:31:00+00:00', 'close': '100'}],
+              'unused': 'x' * 500_000}
+    repo.import_record('market_history_sessions', source, key)
+    other.import_record('market_history_sessions', {**source, 'symbol': 'PRIVATE'}, key)
+    with read_budget(repo):
+        found = detail_read.exact_record(repo, 'market_history_sessions', key)
+        assert found['symbol'] == 'AAPL' and found['bars'] == source['bars']
+        assert len(json.dumps(found)) < 300 and 'unused' not in found
+        assert detail_read.exact_record(repo, 'market_history_sessions', key + '-absent') is None
+        plan = repo._execute('EXPLAIN SELECT payload FROM pq_market_history_sessions '
+            'WHERE namespace=%s AND record_hash=%s LIMIT 1',
+            (repo.namespace, sha256(key.encode()).digest()), fetch='one')
+        assert plan[6] == 'uq_namespace_record'
+        monkeypatch.setattr(detail_read, 'decode', lambda *args: pytest.fail('큰 원본을 해석하려 했습니다.'))
+        with pytest.raises(detail_read.DetailTooLarge):
+            detail_read.exact_record(repo, 'market_history_sessions', key, max_bytes=1000)
+
+
 def test_mysql_explicit_projection_preparation_preserves_sources_and_reuses_proof(mysql_repositories, monkeypatch):
     from test_projection_preparation import prep, NOW
     from sessionquant.database import pipeline_summary as pipeline, llm_attempt_index as llm

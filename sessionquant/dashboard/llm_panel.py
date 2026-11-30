@@ -36,6 +36,8 @@ def read_saved_body(repo,call_id,now=None):
 
 def render_llm_details(path,*,usage_path=None,usage_environment=None):
     import streamlit as st
+    from time import monotonic
+    from ..database.dashboard_read import read_budget, DashboardReadTimeout
     from .labels import label
     from .session_app import usd,timestamp,_table
     from .summary_panels import open_cost_repository,cost_summary
@@ -45,7 +47,14 @@ def render_llm_details(path,*,usage_path=None,usage_environment=None):
     try:
         repo=open_cost_repository(usage_path or path,environment=usage_environment)
         if repo is None:st.info('LLM 감사 원장이 없습니다.');return
-        summary=cost_summary(repo)
+        deadline = monotonic() + 6
+        def read(operation):
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise DashboardReadTimeout('추가 상세 조회를 다음 갱신으로 미룹니다.')
+            with read_budget(repo, seconds=remaining):
+                return operation()
+        summary=read(lambda: cost_summary(repo))
         cols=st.columns(3)
         cols[0].metric('프로그램 누적 비용 · 추정',usd(summary['spent']))
         cols[1].metric('OpenAI 충전 누계 · 직접 기록',usd(summary['deposited']))
@@ -82,7 +91,7 @@ def render_llm_details(path,*,usage_path=None,usage_environment=None):
                         st.success('수동 확인 기준만 저장했습니다.');st.rerun()
                     except PermissionError as exc:st.error(str(exc))
                     except (ValueError,TypeError,AttributeError):st.error('금액과 과거의 시간대 포함 확인 시각을 입력하세요.')
-        rows=repo.recent('llm_calls',limit=500)
+        rows=read(lambda: repo.recent('llm_calls',limit=500))
         st.caption('최근 최대 500개 감사 기록 기준입니다. 전체 집계는 진단 SQL을 사용하세요.')
         columns=st.columns(3)
         model=columns[0].multiselect('모델',[value for value in sorted({r.get('model','') for r in rows if r.get('model')})],key='llm-filter-model')
@@ -104,15 +113,15 @@ def render_llm_details(path,*,usage_path=None,usage_environment=None):
             st.json(redact(row))
             st.caption('과거 미보존 원본은 해시·토큰 수만으로 복원할 수 없습니다. 요청 옵션/스키마와 정제 결과를 구분하세요.')
             if st.checkbox('허용되어 보관된 감사 원문 보기',key='llm-show-saved-body'):
-                body=read_saved_body(repo,row.get('llm_call_id') or '')
+                body=read(lambda: read_saved_body(repo,row.get('llm_call_id') or ''))
                 if body is None:st.info('원문 미보존·만료 또는 로컬 읽기 권한 미설정입니다.')
                 else:st.json(body)
-        legacy=[row for row in repo.recent('llm_usage',limit=2000) if not row.get('llm_call_id')]
+        legacy=[row for row in read(lambda: repo.recent('llm_usage',limit=2000)) if not row.get('llm_call_id')]
         if legacy:
             st.caption('이전 버전 사용량 '+str(len(legacy))+'건: 기사/호출 매핑 불가. 추정 연결하지 않습니다.')
             _table([{'모델':r.get('model'),'시각':timestamp(r.get('timestamp')),'입력':r.get('input_tokens'),
                 '출력':r.get('output_tokens'),'비용 USD':r.get('cost_usd'),'연결 상태':'LEGACY_UNMAPPED'} for r in legacy])
-        contexts=repo.recent('macro_context_analysis',limit=100)
+        contexts=read(lambda: repo.recent('macro_context_analysis',limit=100))
         if contexts:
             with st.expander('이벤트 기반 거시 맥락 분석'):_table([{'사건':r.get('reference_event_id'),'상태':r.get('status'),
                 '제외 사유':r.get('skipped_precheck_reason'),'오류':r.get('validation_error_code'),'유료 요청':r.get('llm_requested'),

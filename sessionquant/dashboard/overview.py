@@ -284,6 +284,12 @@ def render_system(data,view):
 
 def compact_cost(repo,now):
     """5초 메인 갱신은 전체 호출 원장을 훑지 않고 월별 제어 집계만 읽는다."""
+    from ..database.dashboard_read import read_budget
+    with read_budget(repo, seconds=3):
+        return _compact_cost(repo,now)
+
+
+def _compact_cost(repo,now):
     from ..portfolio.models import decimal
     month=(repo.get_control('session_llm_budget_v1',{}) or {}).get(now.strftime('%Y-%m'))
     limits=repo.get_control('session_llm_limits_v1',{}) or {}

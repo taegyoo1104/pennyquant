@@ -19,7 +19,7 @@ KINDS = ("stocks", "market_bars", "quote_snapshots", "price_samples", "news_even
 
 
 class Repository:
-    def __new__(cls, path: str | Path, *, backend: str | None = None, initialize: bool = True):
+    def __new__(cls, path: str | Path, *, backend: str | None = None, initialize: bool = True, dashboard: bool = False):
         if cls is Repository:
             from .config import database_backend
             selected = backend if backend is not None else database_backend()
@@ -27,10 +27,12 @@ class Repository:
                 raise ValueError("저장소 backend는 mysql 또는 sqlite이어야 합니다")
             if selected == "mysql":
                 from .mysql_repository import MySQLRepository
-                return MySQLRepository(path, initialize=initialize)
+                return MySQLRepository(path, initialize=initialize, dashboard=dashboard)
         return super().__new__(cls)
 
-    def __init__(self, path: str | Path, *, backend: str | None = None, initialize: bool = True):
+    def __init__(self, path: str | Path, *, backend: str | None = None, initialize: bool = True, dashboard: bool = False):
+        if dashboard and initialize:
+            raise ValueError('화면 조회 연결에서는 DB를 초기화하지 않습니다.')
         self.backend = "sqlite"
         self.path = Path(path)
         if initialize:
@@ -40,9 +42,9 @@ class Repository:
         else:
             # 화면은 기존 DB만 연다. 제어 요청 쓰기는 계속 허용한다.
             self.db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw", uri=True,
-                                      timeout=10, check_same_thread=False)
+                                      timeout=1 if dashboard else 10, check_same_thread=False)
         self.db.execute("PRAGMA synchronous=FULL")
-        self.db.execute("PRAGMA busy_timeout=10000")
+        self.db.execute("PRAGMA busy_timeout=1000" if dashboard else "PRAGMA busy_timeout=10000")
         self._in_transaction = False
         if not initialize:
             return
@@ -269,6 +271,27 @@ class Repository:
             "(SELECT value AS payload FROM engine_state,JSON_EACH(engine_state.payload,'$.broker.orders') "
             "WHERE engine_state.id=1 AND key=?)", (client_id,)).fetchone()
         return decode(row[0], ORDER) if row else None
+
+    def load_dashboard_orders(self, client_ids, *, recovery_state=False) -> dict[str, dict]:
+        """화면에 필요한 주문 사유만 식별자별로 읽는다."""
+        from .dashboard_projection import ORDER, expression, decode
+        ids = list(dict.fromkeys(client_ids))
+        if len(ids) > 2000 or any(not isinstance(key, str) or not 1 <= len(key) <= 200 for key in ids):
+            raise ValueError('표시할 주문 식별자 범위를 확인하세요.')
+        found = {}
+        for start in range(0, len(ids), 100):
+            batch = ids[start:start + 100]
+            placeholders = ','.join('?' for _ in batch)
+            if recovery_state:
+                rows = self.db.execute(f"SELECT record_id,{expression(ORDER, 'sqlite')} FROM "
+                    "(SELECT key AS record_id,value AS payload FROM engine_state,"
+                    "JSON_EACH(engine_state.payload,'$.broker.orders') WHERE engine_state.id=1 "
+                    f"AND key IN ({placeholders}))", batch)
+            else:
+                rows = self.db.execute(f"SELECT record_id,{expression(ORDER, 'sqlite')} FROM orders "
+                    f"WHERE record_id IN ({placeholders})", batch)
+            found.update({row[0]: decode(row[1], ORDER) for row in rows})
+        return found
 
     def set_control(self, name: str, value) -> None:
         from ..research.journal import CONTROLS, capture_control

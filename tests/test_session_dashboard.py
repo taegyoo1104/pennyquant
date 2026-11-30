@@ -49,8 +49,8 @@ def test_mysql_loader_does_not_require_local_file_and_sanitizes_errors(tmp_path,
     called = []
     monkeypatch.setattr(config, "database_backend", lambda: "mysql")
 
-    def broken_repository(path, *, initialize=True):
-        assert initialize is False
+    def broken_repository(path, *, initialize=True, dashboard=False):
+        assert initialize is False and dashboard is True
         called.append(path)
         raise RuntimeError("password=PRIVATE_TEST_SECRET host=some-private-server")
 
@@ -70,9 +70,11 @@ def test_loader_bounds_every_journal_and_closes(tmp_path, monkeypatch):
     calls = []
 
     class FakeRepository:
-        def __init__(self, path, *, initialize=True):
-            assert initialize is False
+        def __init__(self, path, *, initialize=True, dashboard=False):
+            assert initialize is False and dashboard is True
         def load_state(self):
+            raise AssertionError('화면은 전체 복구 장부를 읽지 않습니다.')
+        def load_dashboard_state(self):
             return {"account": {"equity": "100"}}
         def get_control(self, name, default=None):
             return {"sessionquant_context":{"environment":"PAPER_LOCAL"}}.get(name,default)

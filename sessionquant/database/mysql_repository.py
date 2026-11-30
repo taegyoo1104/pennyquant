@@ -56,12 +56,18 @@ class MySQLRepositoryError(RuntimeError):
 class MySQLRepository:
     backend = "mysql"
 
-    def __init__(self, path: str | Path, config: MySQLConfig | None = None, *, initialize: bool = True):
+    def __init__(self, path: str | Path, config: MySQLConfig | None = None, *, initialize: bool = True, dashboard: bool = False):
         # SQLite만 사용하는 경우 드라이버를 설치하지 않아도 되도록 늦게 가져온다.
         from .repository import KINDS
         self.kinds = KINDS
         self.path = Path(path)
         self.config = config or MySQLConfig.from_env()
+        if dashboard:
+            if initialize:
+                raise ValueError('화면 조회 연결에서는 DB를 초기화하지 않습니다.')
+            from dataclasses import replace
+            self.config = replace(self.config, connect_timeout=min(self.config.connect_timeout, 3),
+                read_timeout=min(self.config.read_timeout, 3), write_timeout=min(self.config.write_timeout, 3))
         self.namespace = namespace_for(path, self.config.namespace, self.config.environment)
         self._mutex = RLock()
         self._in_transaction = False
@@ -94,6 +100,23 @@ class MySQLRepository:
 
     @timed('db_query')
     def _execute(self, sql: str, params=(), *, fetch: str | None = None, optional_observation=False):
+        deadline = getattr(self, '_dashboard_deadline', None)
+        if deadline is not None:
+            from time import monotonic
+            from .dashboard_read import DashboardReadTimeout
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise DashboardReadTimeout('화면 조회 시간이 지나 추가 조회를 중단했습니다.')
+            if sql.lstrip().upper().startswith('SELECT'):
+                # 행 수 제한과 별개로 느린 조건 검사 자체를 서버에서 중단한다.
+                milliseconds = max(1, min(2000, int(remaining * 1000)))
+                sql = sql.lstrip()
+                if 'MAX_EXECUTION_TIME(' not in sql.upper():
+                    sql = 'SELECT /*+ MAX_EXECUTION_TIME(' + str(milliseconds) + ') */' + sql[6:]
+                else:
+                    sql = re.sub(r'MAX_EXECUTION_TIME\((\d+)\)',
+                        lambda match: f'MAX_EXECUTION_TIME({min(milliseconds, int(match.group(1)) or milliseconds)})',
+                        sql, flags=re.IGNORECASE)
         with database_query(sql,self.kinds), self._mutex:
             try:
                 with self.db.cursor() as cursor:
@@ -485,6 +508,31 @@ class MySQLRepository:
             (target, self.namespace), fetch='one')
         result = decode(row[0], ORDER) if row else None
         return result or None
+
+    def load_dashboard_orders(self, client_ids, *, recovery_state=False) -> dict[str, dict]:
+        """표시할 체결의 주문 사유만 묶어 읽으며 주문 원본 전체는 반환하지 않는다."""
+        from .dashboard_projection import ORDER, expression, decode
+        ids = list(dict.fromkeys(client_ids))
+        if len(ids) > 2000 or any(not isinstance(key, str) or not 1 <= len(key) <= 200 for key in ids):
+            raise ValueError('표시할 주문 식별자 범위를 확인하세요.')
+        found = {}
+        for start in range(0, len(ids), 100):
+            batch = ids[start:start + 100]
+            placeholders = ','.join('%s' for _ in batch)
+            if recovery_state:
+                rows = self._execute(f"SELECT record_id,{expression(ORDER, 'mysql')} FROM "
+                    "(SELECT keys_list.record_id,JSON_EXTRACT(state.payload,CONCAT('$.broker.orders.',"
+                    "JSON_QUOTE(keys_list.record_id))) AS payload FROM pq_engine_state AS state "
+                    "JOIN JSON_TABLE(%s,'$[*]' COLUMNS "
+                    "(record_id VARCHAR(200) PATH '$')) AS keys_list ON TRUE "
+                    "WHERE state.namespace=%s) AS selected_orders",
+                    (json.dumps(batch), self.namespace), fetch='all')
+            else:
+                rows = self._execute(f"SELECT record_id,{expression(ORDER, 'mysql')} FROM pq_orders "
+                    f"WHERE namespace=%s AND record_hash IN ({placeholders})",
+                    (self.namespace, *(sha256(key.encode()).digest() for key in batch)), fetch='all')
+            found.update({row[0]: value for row in rows if (value := decode(row[1], ORDER))})
+        return found
 
     @staticmethod
     def _control_name(name: str):
