@@ -353,8 +353,13 @@ class SessionEngine:
                    'submission_quote_sells':self.submission_quote_sells,
                    "source_label": "합성 검증 자료" if self.synthetic else "수신 시각을 보존한 시장 자료"}
         if self.strategy == 'pullback_simple':
+            from .assessment_history import remember_assessment, valid_snapshot
+            self._lab_rows = ([row for row in self._lab_rows
+                if isinstance(row,dict) and isinstance(row.get('symbol'),str)][:20]
+                if isinstance(self._lab_rows,list) else [])
             frame=self.selection_frame or {}
             if frame:
+                previous_assessments={row['symbol']:row for row in self._lab_rows}
                 self._lab_rows=[{'symbol':r['symbol'],'evaluated_at':frame.get('evaluated_at'),
                     'progress':r.get('indicators',{}).get('strategy_progress',{}),
                     'bar_conflicts':r.get('indicators',{}).get('data_quality',{}).get('bars',{}).get('conflicting_minutes',0),
@@ -367,6 +372,14 @@ class SessionEngine:
                     'llm_call_ids':r.get('news_score_signal',{}).get('llm_call_ids',[]),
                     'order_status':r.get('portfolio_status'), 'order_intent_id':r.get('order_intent_id'),
                     'blockers':r.get('blockers',[])} for r in frame.get('rows',[])[:20]]
+                for saved, source in zip(self._lab_rows,frame.get('rows',[])[:20]):
+                    last=remember_assessment(saved,source.get('indicators'),previous_assessments.get(saved['symbol']),now)
+                    if last:saved['last_valid_assessment']=last
+            # 다음 거래일의 heartbeat에서도 전날 단계를 표시 기록으로 넘기지 않는다.
+            for saved in self._lab_rows:
+                last=valid_snapshot(saved.get('last_valid_assessment'),saved['symbol'],now)
+                if last:saved['last_valid_assessment']=last
+                else:saved.pop('last_valid_assessment',None)
             context['strategy_lab']={'evaluated_at':self._lab_rows[0].get('evaluated_at') if self._lab_rows else None,
                 'llm_role':'candidate_priority_only','historical_rvol_required':False,
                 'rows':self._lab_rows}

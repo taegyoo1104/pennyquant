@@ -22,6 +22,20 @@ def assessment_records(assessments):
             and isinstance(row.get('symbol'), str) and row['symbol']}
 
 
+def previous_valid_assessment(saved, focus, *, now):
+    """현재 집중 시작 이후 실제로 저장한 당일 과거 평가만 표시한다."""
+    from ..assessment_history import valid_snapshot
+    snapshot = valid_snapshot(saved.get('last_valid_assessment'), focus.get('ticker'), now)
+    if snapshot is None:
+        return None
+    try:
+        if not utc(focus['focus_since']) <= utc(snapshot['evaluated_at']) <= utc(saved['evaluated_at']) <= utc(now):
+            return None
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        return None
+    return snapshot
+
+
 def assessment_freshness(saved, *, now, max_age=120):
     """수집 원인을 추측하지 않으며 과거 통과 단계를 현재 결과로 되살리지 않는다."""
     now = utc(now)

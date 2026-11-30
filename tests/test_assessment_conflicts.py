@@ -65,10 +65,12 @@ def test_persisted_conflict_scope_matches_required_closed_bars(
         card = focus_cards(state, assessments, now=NOW)[0]
         table = focus_rows(state, NOW, assessments=assessments)[0]
         if expected_conflicts:
+            assert 'last_valid_assessment' not in saved
             assert card['title'] == table['판단 상태'] == '분봉 값 충돌'
             assert card['assessment_code'] == 'BAR_CONFLICT' and not card['stage_fresh']
             assert saved['order_status'] == 'BLOCKED' and not repo.all('order_intents')
         else:
+            assert saved['last_valid_assessment']['stage'] == 'REBOUND'
             assert quality['strategy_bars']['status'] == 'COMPLETE'
             assert card['assessment_code'] == 'CURRENT' and card['stage_fresh']
             assert table['판단 상태'] == '최신 판단'
