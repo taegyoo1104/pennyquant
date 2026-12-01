@@ -176,6 +176,15 @@ class TossSessionSource:
     def _usable_seen_minutes(self, symbol, now):
         return {row[0] for row in self._seen.get(symbol,set())} - self._conflict_minutes(symbol,now)
 
+    def _pending_confirmations(self, symbol, bars, now):
+        """이번 응답에서 다시 받은 정착된 원본 분봉만 제한된 재확인 대상으로 삼는다."""
+        from .candle_revisions import SOURCE, SETTLE_SECONDS
+        returned = {b.timestamp for b in bars if b.timestamp + timedelta(seconds=SETTLE_SECONDS) <= now}
+        groups = self._bar_evidence.get(symbol, {})
+        return sorted(stamp for stamp in self._conflict_minutes(symbol, now) & returned
+                      if all(b.source == SOURCE and b.price_adjustment == 'raw'
+                             for b in groups.get((symbol, stamp), [])))
+
     def _publish_conflicts(self, now, priority=()):
         active = set(priority) | {r['ticker'] for r in self.watchlist.state.get('focus',[]) if r.get('ticker')}
         details = {}
@@ -356,7 +365,8 @@ class TossSessionSource:
                 return True
             refresh = state.get('candle_refresh_v1',{}).get(symbol,{})
             return bool(self.quote_feed is not None and refresh.get('target_at') == minute.isoformat()
-                and refresh.get('status') == 'AWAITING_PUBLICATION' and refresh.get('attempts',0) < 3
+                and refresh.get('status') in {'AWAITING_PUBLICATION', 'AWAITING_CONFIRMATION'}
+                and refresh.get('attempts',0) < 3
                 and (utc(self.clock())-utc(refresh['attempted_at'])).total_seconds() >= 10)
 
         async def candles(symbol, *, optional=False, reserved=0, reserved_seconds=0):
@@ -388,7 +398,13 @@ class TossSessionSource:
                 latest = valid[-1].timestamp if valid else None
                 waiting = bool(bounds and bounds[0] < target <= bounds[1] and
                                (latest is None or latest < target))
-                refresh.update(status='AWAITING_PUBLICATION' if waiting else 'RECEIVED' if latest else 'NO_CLOSED_BAR',
+                pending = self._pending_confirmations(symbol, bars, known)
+                # 응답 자체가 최신이어도 이전 관측과 값이 다르면 확인은 아직 끝나지 않았다.
+                # 공개 지연 재조회와 같은 횟수·간격·공유 요청 예산을 사용한다.
+                refresh.update(status='AWAITING_PUBLICATION' if waiting else
+                    'AWAITING_CONFIRMATION' if pending else 'RECEIVED' if latest else 'NO_CLOSED_BAR',
+                    confirmation_pending_count=len(pending),
+                    confirmation_minutes=[stamp.isoformat() for stamp in pending[:3]],
                     latest_closed_at=latest.isoformat() if latest else None,
                     received_at=known.isoformat())
             # HTTP 요청이나 저장 작업은 다음 분이 시작된 뒤에 끝날 수 있다.

@@ -8,7 +8,7 @@ from ..models import utc
 from .watchlist_panel import current_status, focus_is_monitored
 from .instrument_names import korean_name
 from .performance_display import two_decimals
-from .assessment_status import assessment_freshness, assessment_records
+from .assessment_status import assessment_freshness, assessment_records, previous_valid_assessment
 from .time_display import timestamp
 
 
@@ -97,6 +97,10 @@ def focus_cards(state, assessments=None, *, quotes=None, now=None):
         progress=saved.get('progress') or {}
         if not isinstance(progress,dict):progress={}
         assessment=assessment_freshness(saved,now=now,max_age=limit)
+        previous = (previous_valid_assessment(saved,row,now=now)
+                    if monitored and not row.get('focus_refresh_pending') and assessment['code']=='BAR_CONFLICT' else None)
+        previous_label = ('마지막 확인: '+STAGES[previous['stage']][0]+' · '+timestamp(previous['evaluated_at'])+' · 이전 평가'
+                          if previous else '')
         fresh=bool(monitored and not row.get('focus_refresh_pending') and assessment['current'])
         stage=progress.get('stage') if fresh and isinstance(progress.get('stage'),str) else None
         title,explanation,steps=STAGES.get(stage,(assessment['title'],assessment['explanation'],('pending',)*3))
@@ -130,6 +134,7 @@ def focus_cards(state, assessments=None, *, quotes=None, now=None):
         result.append({'symbol':symbol,'name':korean_name(symbol,row),**price,'monitored':monitored,'stage_fresh':fresh,
             'stage':stage,'title':title,'explanation':explanation,
             'assessment_code':assessment['code'],'evaluation_label':assessment['evaluation_label'],
+            'previous_assessment_label':previous_label,
             'steps':[{'label':label,'state':value} for label,value in zip(('상승','조정','반등'),steps)]})
         if len(result)>=10:break
     return result
@@ -160,6 +165,7 @@ CARD_STYLE='''<style>
 .sq-focus-card p.sq-focus-title{font-size:.91rem;font-weight:650;margin:0 0 5px}
 .sq-focus-card p.sq-focus-explanation{font-size:.82rem;line-height:1.55;color:var(--sq-muted,#a7b8ca);margin:0;min-height:2.4em;word-break:keep-all;overflow-wrap:anywhere}
 .sq-focus-evaluation{font-size:.73rem;line-height:1.5;color:var(--sq-muted,#a7b8ca);margin-top:9px;overflow-wrap:anywhere}
+.sq-focus-history{font-size:.73rem;line-height:1.5;color:var(--sq-muted,#a7b8ca);margin-top:8px;overflow-wrap:anywhere}
 .sq-focus-empty{border:1px dashed var(--sq-card-border,#29374a);border-radius:18px;padding:26px;color:var(--sq-muted,#a7b8ca)}
 @media(max-width:540px){.sq-focus-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.sq-focus-card{padding:14px}.sq-focus-price{font-size:1.5rem}.sq-focus-symbol{font-size:.95rem}.sq-focus-badge{padding:3px 6px;font-size:.65rem}.sq-focus-steps{gap:4px}.sq-focus-time{font-size:.65rem}}
 @media(max-width:540px){.sq-focus-price-line{gap:6px}.sq-focus-price-line .sq-focus-price{font-size:1.25rem}.sq-focus-change{font-size:.75rem}}
@@ -179,7 +185,8 @@ def focus_cards_html(cards):
         name='<div class="sq-focus-name">'+e('name')+'</div>' if card.get('name') else ''
         price='<div class="sq-focus-price-line '+tone+'"><div class="sq-focus-price">'+e('price')+'</div><div class="sq-focus-change" title="'+e('change_help')+'">'+e('change')+'<small>전일 대비</small></div></div>'
         evaluation='<div class="sq-focus-evaluation">'+e('evaluation_label')+'</div>' if card.get('evaluation_label') else ''
-        elements.append('<article class="sq-focus-card"><div class="sq-focus-top"><div class="sq-focus-identity"><div class="sq-focus-symbol">'+e('symbol')+'</div>'+name+'</div><span class="sq-focus-badge'+badge+'">'+e('price_status')+'</span></div>'+price+'<div class="sq-focus-kind">'+e('price_kind')+' · USD</div><div class="sq-focus-time">'+e('time_label')+'</div><ol class="sq-focus-steps" aria-label="현재 전략 단계">'+steps+'</ol><p class="sq-focus-title">'+e('title')+'</p><p class="sq-focus-explanation">'+e('explanation')+'</p>'+evaluation+'</article>')
+        previous='<div class="sq-focus-history">'+e('previous_assessment_label')+'</div>' if card.get('previous_assessment_label') else ''
+        elements.append('<article class="sq-focus-card"><div class="sq-focus-top"><div class="sq-focus-identity"><div class="sq-focus-symbol">'+e('symbol')+'</div>'+name+'</div><span class="sq-focus-badge'+badge+'">'+e('price_status')+'</span></div>'+price+'<div class="sq-focus-kind">'+e('price_kind')+' · USD</div><div class="sq-focus-time">'+e('time_label')+'</div><ol class="sq-focus-steps" aria-label="현재 전략 단계">'+steps+'</ol><p class="sq-focus-title">'+e('title')+'</p><p class="sq-focus-explanation">'+e('explanation')+'</p>'+previous+evaluation+'</article>')
     return CARD_STYLE+'<div class="sq-focus-grid">'+''.join(elements)+'</div>'
 
 
