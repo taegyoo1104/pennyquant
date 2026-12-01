@@ -116,6 +116,99 @@ def test_growth_timeout_preserves_clear_backlog_and_names_optional_failure(stage
     assert row['보조 통계 상태'] == '신규 저장 집계 시간 초과 · 정리 결과와 별도'
 
 
+@pytest.mark.parametrize('status', ['COMPLETE', 'PARTIAL'])
+def test_continuous_cleanup_explains_missing_statistics_and_preserves_export_counts(status):
+    saved = report(backlog_status='CLEAR' if status == 'COMPLETE' else 'UNKNOWN',
+                   eligible_backlog_min=0 if status == 'COMPLETE' else None,
+                   stop_reason='SESSION_COMPLETE' if status == 'COMPLETE' else 'TIME_LIMIT')
+    deleted = {'macro_news': 0, 'news_events': 0, 'system_logs': 5953, 'news_analysis': 0,
+               'price_samples': 0, 'macro_analysis': 0, 'market_regimes': 9588,
+               'news_ingestions': 946, 'pipeline_status': 0, 'quote_snapshots': 0,
+               'research_events': 0, 'news_enrichments': 0, 'macro_context_analysis': 0,
+               'macro_context_snapshots': 169}
+    saved.update(status=status, deleted=sum(deleted.values()), maintenance={'continuous_lease': True},
+                 tables={kind: {'deleted': count} for kind, count in deleted.items()})
+    original = deepcopy(saved)
+    summary = retention_summary(saved, NOW)
+    assert saved == original and summary['deleted'] == '16,656행'
+    assert summary['observation_omissions'] == 14 and summary['observation_issues'] == 0
+    if status == 'COMPLETE':
+        assert summary['pass_status'] == '검사 순회 완료'
+        assert summary['headline'] == '이번 관측에서 정리 대상 없음' and summary['backlog'] == '0행'
+        assert summary['stop_reason'] == '연속 정리 검사 완료'
+    else:
+        assert summary['pass_status'] == '검사 일부 진행'
+        assert summary['headline'] == '남은 정리 대상 미확인' and summary['backlog'] == '미확인'
+        assert summary['stop_reason'] == '검사 시간 한도 도달'
+    for row, count in zip(summary['tables'], deleted.values(), strict=True):
+        assert row['이번 삭제'] == f'{count:,}행'
+        assert row['남은 정리 대상'] == row['가장 오래된 정리 대상'] == '미확인'
+        assert row['신규 저장 관측'] == row['신규 관측 시각'] == '미확인'
+        assert row['신규 관측 기간'] == '기준 미확인'
+        assert row['보조 통계 상태'] == '연속 정리 · 보조 집계 생략'
+
+
+@pytest.mark.parametrize('maintenance', [None, {}, {'continuous_lease': False},
+                                        {'continuous_lease': 'true'}, {'continuous_lease': 1}])
+def test_missing_observations_without_continuous_lease_keep_legacy_labels(maintenance):
+    saved = report()
+    saved.update(maintenance=maintenance, tables={'system_logs': {'deleted': 5953}})
+    summary = retention_summary(saved, NOW)
+    assert summary['observation_omissions'] == summary['observation_issues'] == 0
+    row = summary['tables'][0]
+    assert row['보조 통계 상태'] == '기록 없음' and row['이번 삭제'] == '5,953행'
+    assert row['남은 정리 대상'] == row['신규 저장 관측'] == '미확인'
+
+
+@pytest.mark.parametrize(('status', 'label', 'issues'), [
+    ('COMPLETE', '확인 완료', 0),
+    ('FAILED', '신규 저장 집계 시간 초과 · 정리 결과와 별도', 1),
+    ('BUDGET_EXHAUSTED', '검사 한도로 통계 일부 미확인', 1),
+    ('SKIPPED_BUDGET', '검사 한도로 통계 일부 미확인', 1),
+    (None, '기록 없음', 0),
+])
+def test_continuous_cleanup_preserves_existing_observations(status, label, issues):
+    saved = report()
+    saved.update(maintenance={'continuous_lease': True}, tables={
+        'system_logs': {'deleted': 5953, 'observation': {}},
+        'news_ingestions': {'deleted': 946, 'observation': {
+            'status': status, 'backlog_status': 'CLEAR', 'eligible_rows_min': 0, 'backlog_exact': True,
+            'error_details': {'stage': 'GENERATION', 'code': 3024},
+            'generation': {'rows_min': 12, 'exact': True, 'interval_seconds': 60, 'measured_at': NOW.isoformat()},
+        }},
+    })
+    summary = retention_summary(saved, NOW)
+    assert summary['observation_omissions'] == 1 and summary['observation_issues'] == issues
+    assert summary['tables'][0]['보조 통계 상태'] == '연속 정리 · 보조 집계 생략'
+    row = summary['tables'][1]
+    assert row['보조 통계 상태'] == label and row['이번 삭제'] == '946행'
+    assert row['남은 정리 대상'] == '0행' and row['가장 오래된 정리 대상'] == '해당 없음'
+    assert row['신규 저장 관측'] == '12행' and row['신규 관측 기간'] == '1분'
+    assert row['신규 관측 시각'] != '미확인'
+
+
+@pytest.mark.parametrize('observation', [None, {'status': 'COMPLETE'}])
+def test_render_explains_only_omitted_continuous_statistics_without_database_reads(monkeypatch, observation):
+    def unexpected(*args, **kwargs):
+        raise AssertionError('retention presentation must not read a database')
+    monkeypatch.setattr('sessionquant.database.repository.Repository', unexpected)
+    monkeypatch.setattr('sessionquant.database.mysql_repository.MySQLRepository', unexpected)
+    saved = report(backlog_status='CLEAR', eligible_backlog_min=0, stop_reason='SESSION_COMPLETE')
+    saved.update(maintenance={'continuous_lease': True}, tables={
+        'system_logs': {'deleted': 5953, 'observation': observation}})
+    script = ('import streamlit as st\nfrom sessionquant.dashboard.retention_panel import render_retention\n'
+              f'render_retention(st, {saved!r})\n')
+    app = AppTest.from_string(script).run()
+    assert not app.exception
+    captions = [item.value for item in app.caption]
+    assert any('연속 정리 검사 완료' in caption for caption in captions)
+    omissions = [caption for caption in captions if 'DB 부하를 줄이기 위해' in caption]
+    assert bool(omissions) is (observation is None)
+    if omissions:
+        assert '1개 자료' in omissions[0] and '이번 삭제는 기록된 삭제 결과' in omissions[0]
+    assert app.dataframe[0].value.iloc[0]['이번 삭제'] == '5,953행'
+
+
 def test_render_handles_saved_report_without_database_reads(monkeypatch):
     def unexpected(*args, **kwargs):
         raise AssertionError('retention presentation must not read a database')
