@@ -1,6 +1,7 @@
 """기록된 사실의 설명을 보관량을 제한해 비동기로 생성한다. 주문 입력으로 사용하지 않는다."""
 from dataclasses import dataclass
 from datetime import timedelta
+from copy import deepcopy
 import json
 
 from .models import utc, jsonable
@@ -11,7 +12,7 @@ from .llm.evidence import parse_completion, ValidationFailure
 
 VIEW = 'strategy_explanation_v1'
 STATE = 'strategy_explanation_schedule_v1'
-VERSION = 'strategy-explanation-v3'
+VERSION = 'strategy-explanation-v4'
 PROMPT = '''You explain a Korean Paper trading demonstration. Return JSON only with exactly
 market, strategy, trades. Each is an object with text (Korean, <=700 characters) and evidence_ids
 (a nonempty list of IDs in the matching input facts group). Explain only supplied recorded facts.
@@ -26,6 +27,12 @@ pullback = 눌림목, momentum = 상승 추세, gap_breakout = 갭 돌파, vwap 
 When strategy facts say NO_RECORDED_DECISION, state that no strategy decision was recorded
 at the snapshot time and that the waiting reason cannot be established. Do not infer that
 the strategy was evaluated, failed, or blocked by news from an absence of decisions.
+When strategy facts say NO_CURRENT_DECISION, a record exists but cannot establish current
+conditions: STALE means the assessment is older than two minutes, PREVIOUS_SESSION means
+no assessment from this regular session, and TIME_UNKNOWN means its time is unverifiable.
+State that limitation and last_evaluated_at if supplied; do not invent a waiting reason.
+Each decision's evaluated_at is its original assessment time, not the briefing creation time.
+Display any times in Korean Standard Time with hour and minute only, without seconds or milliseconds.
 For pullback_simple, news is only a supplemental candidate ranking score. Missing, uncertain,
 or negative news alone does not block entry or force exit. Explain a waiting reason only
 from recorded strategy checks and blockers, never infer it from the market news section.
@@ -58,18 +65,80 @@ class ExplanationSettings:
             raise ValueError('횟수 제한 없는 브리핑은 정규장 중 최소 한 시간 간격이어야 합니다.')
 
 
+def _mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _items(value, limit):
+    return deepcopy(value[:limit]) if isinstance(value, (list, tuple)) else []
+
+
+def strategy_facts(engine, now):
+    """빈 점검 회차는 최근 평가를 유지하되, 과거 정상 단계로 최신 보류 사유를 덮지 않는다."""
+    from .market.bars import session_bounds
+    from .models import symbol_valid
+    now = utc(now)
+    frame = _mapping(getattr(engine, 'selection_frame', None))
+    rows = frame.get('rows')
+    cached = not rows and engine.strategy == 'pullback_simple'
+    if cached:
+        rows = getattr(engine, '_lab_rows', [])
+    if not rows:
+        return [{'id':'strategy:none', 'status':'NO_RECORDED_DECISION'}]
+    bounds = session_bounds(now)
+    facts, seen, reasons, past = [], set(), set(), []
+    if not isinstance(rows, (list, tuple)):
+        rows = [None]
+    for row in rows[:20]:
+        if not isinstance(row, dict):
+            reasons.add('TIME_UNKNOWN')
+            continue
+        try:
+            symbol = row.get('symbol')
+            symbol_valid(symbol)
+            evaluated = utc(row.get('evaluated_at', None if cached else frame.get('evaluated_at')))
+            if evaluated > now:
+                raise ValueError('미래 평가 시각')
+        except (TypeError, ValueError, AttributeError, OverflowError):
+            reasons.add('TIME_UNKNOWN')
+            continue
+        past.append(evaluated)
+        if not bounds:
+            reasons.add('TIME_UNKNOWN')
+            continue
+        if not bounds[0] <= evaluated <= min(now, bounds[1]):
+            reasons.add('PREVIOUS_SESSION')
+            continue
+        if now-evaluated > timedelta(seconds=120):
+            reasons.add('STALE')
+            continue
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        pattern = _mapping(_mapping(row.get('indicators')).get('strategy_pattern'))
+        facts.append({'id':'decision:'+symbol, 'symbol':symbol, 'evaluated_at':evaluated.isoformat(),
+            'checks':_items(row.get('checks') if cached else pattern.get('checks'), 20),
+            'blockers':_items(row.get('blockers'), 20),
+            'order_status':row.get('order_status' if cached else 'portfolio_status'),
+            'order_intent_id':row.get('order_intent_id'),
+            'news_status':row.get('llm_status', 'UNKNOWN') if cached else
+                _mapping(row.get('news_score_signal')).get('status', 'UNKNOWN')})
+        if len(facts) == 5:
+            break
+    if facts:
+        return facts
+    # 지난 판단의 조건·주문 정보는 현재 설명 입력에 넣지 않고, 사용하지 못한 이유만 남긴다.
+    reason = 'STALE' if 'STALE' in reasons else 'TIME_UNKNOWN' if 'TIME_UNKNOWN' in reasons else 'PREVIOUS_SESSION'
+    unavailable = {'id':'strategy:unavailable', 'status':'NO_CURRENT_DECISION', 'reason':reason}
+    if past:
+        unavailable['last_evaluated_at'] = max(past).isoformat()
+    return [unavailable]
+
+
 def snapshot(engine, news, now):
     """전체 이력 테이블을 조회하지 않고 이미 준비된 제한된 입력만 읽는다."""
     now=utc(now)
-    frame=engine.selection_frame or {}
-    strategy=[]
-    for row in frame.get('rows',[])[:5]:
-        strategy.append({'id':'decision:'+row['symbol'],'symbol':row['symbol'],
-            'evaluated_at':row.get('evaluated_at'),
-            'checks':row.get('indicators',{}).get('strategy_pattern',{}).get('checks',[]),
-            'blockers':row.get('blockers',[]),'order_status':row.get('portfolio_status'),
-            'order_intent_id':row.get('order_intent_id'),
-            'news_status':row.get('news_score_signal',{}).get('status','UNKNOWN')})
+    strategy=strategy_facts(engine,now)
     market=[]
     values=sorted(getattr(news,'_analyses',{}).values(),key=lambda r:str(r.get('analyzed_at','')),reverse=True)
     for row in values:
@@ -94,7 +163,7 @@ def snapshot(engine, news, now):
     return {'as_of':now.isoformat(),'synthetic':engine.synthetic,'strategy_name':engine.strategy,
         'market':market or [{'id':'market:none','status':'NO_RECENT_ANALYZED_NEWS',
                              'meaning':'입력된 최근 분석 뉴스 없음. 시장 호재·악재 여부는 미확인.'}],
-        'strategy':strategy or [{'id':'strategy:none','status':'NO_RECORDED_DECISION'}],
+        'strategy':strategy,
         'trades':trades or [{'id':'trades:none','status':'NO_RECORDED_FILLS'}]}
 
 

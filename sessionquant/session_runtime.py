@@ -386,7 +386,9 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
                     explanation_task=None
                 if explainer and explanation_task is None and monotonic>=next_explanation:
                     from .strategy_explanation import snapshot
-                    explanation_task=asyncio.create_task(explainer.refresh(snapshot(engine,news,current),current))
+                    # 수집·저장 뒤의 시각으로 입력을 묶어 방금 평가한 기록이 미래로 판정되지 않게 한다.
+                    briefing_now=datetime.now(timezone.utc)
+                    explanation_task=asyncio.create_task(explainer.refresh(snapshot(engine,news,briefing_now),briefing_now))
                     next_explanation=monotonic+10
                 if config.universe_source == 'sp500' and monotonic >= next_universe:
                     # 갱신은 별도 작업으로 돌려 청산 시계를 막지 않는다.

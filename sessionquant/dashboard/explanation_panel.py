@@ -1,10 +1,12 @@
 """최종 판단의 기준인 코드 결정과 구분된 저장 AI 설명이다."""
 import re
+from datetime import datetime
 from html import escape
 
 import streamlit as st
 
 from .labels import LABELS
+from .time_display import timestamp
 
 # 전체 레이블 목록으로 치환하지 않는다. LOW/HIGH/GOOD는 종목 티커일 수 있다.
 _NARRATION_LABELS = {code: LABELS[code] for code in
@@ -46,10 +48,69 @@ def missing_strategy_decision(view):
             and rows[0].get('status') == 'NO_RECORDED_DECISION')
 
 
+def unavailable_strategy_decision(view):
+    """기록은 있지만 현재 설명에 사용할 수 없다는 명시적 근거만 읽는다."""
+    facts = view.get('facts')
+    rows = facts.get('strategy') if isinstance(facts, dict) else None
+    if (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+            and rows[0].get('id') == 'strategy:unavailable'
+            and rows[0].get('status') == 'NO_CURRENT_DECISION'):
+        return rows[0]
+    return {}
+
+
+def _assessment_time(value):
+    """저장된 시각의 시간대를 추측하거나 새 시각으로 바꾸지 않는다."""
+    try:
+        at = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+        return at if at.tzinfo is not None and at.utcoffset() is not None else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def strategy_basis(view):
+    """브리핑 입력 시각과 구분하여 실제 판단 시각을 최대 다섯 종목까지 표시한다."""
+    facts = view.get('facts')
+    rows = facts.get('strategy') if isinstance(facts, dict) else None
+    if not isinstance(rows, list):
+        return ''
+    as_of = _assessment_time(facts.get('as_of') or view.get('as_of'))
+    labels, seen = [], set()
+    for row in rows[:5]:
+        if not isinstance(row, dict):
+            continue
+        symbol = row.get('symbol')
+        if (not isinstance(symbol, str) or not symbol or symbol in seen
+                or row.get('id') != 'decision:'+symbol):
+            continue
+        at = _assessment_time(row.get('evaluated_at'))
+        if at is None or as_of is not None and at > as_of:
+            continue
+        seen.add(symbol)
+        labels.append(symbol[:32]+' '+timestamp(at))
+    return '판단 기록 · '+' / '.join(labels) if labels else ''
+
+
 def explanation_text(view, key):
     """내부 코드를 노출하거나 기록 누락 원인을 지어내지 않고 저장된 설명을 표시한다."""
     if key == 'strategy' and missing_strategy_decision(view):
         return '입력 기준 시점에 기록된 전략 판단이 없습니다. 이 기록만으로는 매수 대기 이유를 알 수 없습니다.'
+    if key == 'strategy' and (unavailable := unavailable_strategy_decision(view)):
+        reason = unavailable.get('reason')
+        if reason == 'STALE':
+            text = '전략 판단 기록은 있지만, 이 브리핑에는 최근 2분 이내의 판단이 없습니다.'
+        elif reason == 'PREVIOUS_SESSION':
+            text = '이 브리핑에는 이번 미국 정규장의 전략 판단이 없습니다. 이전 거래일이나 장전의 판단은 현재 상태로 설명하지 않습니다.'
+        elif reason == 'TIME_UNKNOWN':
+            text = '전략 판단 기록의 시각을 확인할 수 없어 이 브리핑에 사용하지 않았습니다.'
+        else:
+            text = '전략 판단 기록은 있지만, 이 브리핑의 현재 전략 설명에 사용할 수 없습니다.'
+        last_at = _assessment_time(unavailable.get('last_evaluated_at'))
+        facts = view.get('facts') or {}
+        as_of = _assessment_time(facts.get('as_of') or view.get('as_of'))
+        if last_at is not None and (as_of is None or last_at <= as_of):
+            text += '\n마지막 판단 기록: '+timestamp(last_at)+'.'
+        return text+'\n현재 상태와 매수 대기 이유는 집중 종목 카드에서 확인하세요.'
     return narration_text(((view.get('sections') or {}).get(key) or {}).get('text'))
 
 
@@ -69,8 +130,11 @@ def explanation_section(view, key, title):
     if not items:
         return ''
     rows = ''.join('<li>'+escape(item)+'</li>' for item in items)
+    basis = strategy_basis(view) if key == 'strategy' else ''
+    note = ('<p><small>'+escape(basis)+'<br>브리핑 작성 당시의 판단입니다. '
+            '현재 상태는 집중 종목 카드에서 확인하세요.</small></p>') if basis else ''
     return ('<section class="sq-ai-section"><h4>'+escape(title)+'</h4>'
-            '<ul class="sq-ai-items">'+rows+'</ul></section>')
+            '<ul class="sq-ai-items">'+rows+'</ul>'+note+'</section>')
 
 
 def explanation_status(view):
@@ -183,6 +247,8 @@ def render_explanation_summary(view):
         st.caption('새 분석 대기 · '+explanation_status(view)+' 위 내용은 이전 분석 시점의 설명입니다.')
     if saved and missing_strategy_decision(saved):
         st.caption('전략 판단 기록이 없어 해당 부분은 AI의 원인 추정 대신 기록 상태를 표시합니다.')
+    elif saved and unavailable_strategy_decision(saved):
+        st.caption('최근 전략 판단을 확인할 수 없어 해당 부분은 기록 상태를 표시합니다.')
     render_previous_attempt(view)
     st.caption('AI는 판단을 설명합니다. 매수·매도는 정한 전략과 주문 제한에 따라 결정합니다.')
 
@@ -211,6 +277,8 @@ def render_explanation(view):
             st.caption('근거: '+', '.join(part.get('evidence_ids',[])))
         if missing_strategy_decision(view):
             st.caption('전략 판단 기록이 없어 해당 부분은 AI의 원인 추정 대신 기록 상태를 표시합니다.')
+        elif unavailable_strategy_decision(view):
+            st.caption('최근 전략 판단을 확인할 수 없어 해당 부분은 기록 상태를 표시합니다.')
         with st.expander('설명에 사용한 기록'):
             st.json(view.get('facts',{}))
             st.caption('저장된 AI 원문 · 화면의 쉬운 이름과 기록 상태 안내를 적용하기 전입니다.')
