@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 import math
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -17,6 +18,7 @@ from ..session_config import SessionConfig, load_session_config
 
 FIELDS = {'base_config', 'db_path', 'allowed_symbols', 'minimum_amount',
           'eligibility_checked_at', 'eligibility_evidence', 'poll_seconds'}
+NEW_YORK = ZoneInfo('America/New_York')
 
 
 @dataclass(frozen=True)
@@ -58,8 +60,11 @@ class LiveStrategyConfig:
             issues.append('계좌 최소 주문 금액이 초기 신규 주문 한도를 초과함')
         try:
             checked = utc(self.eligibility_checked_at)
-            if not checked <= now <= checked + timedelta(minutes=30):
-                issues.append('계좌별 소수점 주문 자격 확인이 최근 30분 이내가 아님')
+            # 장전 확인은 같은 미국 날짜의 진입 시간까지 유지한다. 이 근거는
+            # 실시간 호가·잔고·수수료 검사와 별개이며 자동 갱신하지 않는다.
+            if (not checked <= now <= checked + timedelta(hours=24)
+                    or checked.astimezone(NEW_YORK).date() != now.astimezone(NEW_YORK).date()):
+                issues.append('계좌별 소수점 주문 자격은 같은 미국 날짜에 확인한 24시간 이내 근거가 필요함')
         except (ValueError, TypeError, AttributeError):
             issues.append('계좌별 소수점 주문 자격 확인 시각 필요')
         if len(self.eligibility_evidence.strip()) < 10:
