@@ -44,12 +44,12 @@ def entry_rows(view):
     return result
 
 
-def render_selection(frame):
+def render_selection(frame, *, execution_mode='paper'):
     import streamlit as st
     from .session_app import _table,timestamp
     from .status_labels import blocker_details, blocker_summary
     frame=frame or {};view=selection_view(frame)
-    st.subheader('집중 목록 → 최종 후보 → Paper 진입 승인')
+    st.subheader('집중 목록 → 최종 후보 → '+('실계좌 주문 판단' if execution_mode == 'live' else 'Paper 진입 승인'))
     columns=st.columns(3)
     columns[0].metric('현재 최종 후보',str(view['final_candidates'])+' / '+str(frame.get('settings',{}).get('final_candidate_limit',5)) if view['active'] else '—')
     columns[1].metric('이번 선정 신규 승인',str(view['approved_new']) if view['active'] else '—')

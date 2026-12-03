@@ -85,6 +85,20 @@ def heartbeat(repo,state,*,now,flat=False):
     repo.set_control(KEY,state)
 
 
+def _live_strategy_identity(repo, state, ledger):
+    """화면의 모드 표시에 의존하지 않고 현재 실행과 실제 장부의 계좌를 맞춘다."""
+    identity = repo.get_control('live_strategy_identity_v1', {}) or {}
+    account = state.get('account_seq')
+    broker = ledger.get('broker') or {}
+    return (repo.get_control('runtime_kind') == 'live_strategy'
+        and ledger.get('environment') == 'LIVE_LOCAL'
+        and broker.get('mode') == 'live'
+        and identity.get('version') == 1
+        and type(account) is int and account > 0
+        and identity.get('account_seq') == account
+        and broker.get('account_seq') == account)
+
+
 def request_command(repo,action,*,run_id,environment,symbol=None,now=None):
     """동일 제어 행을 잠가 복수 화면의 요청을 직렬화하고 현재 실행을 재검증한다."""
     from .dashboard_mode import require_writable_dashboard
@@ -98,6 +112,10 @@ def request_command(repo,action,*,run_id,environment,symbol=None,now=None):
             raise ValueError('화면과 엔진 실행 환경이 다릅니다.')
         if not state.get('armed') or not 0<=(now-utc(state['heartbeat'])).total_seconds()<=60:
             raise ValueError('엔진 연결이 만료됐습니다.')
+        ledger = repo.load_state() or {}
+        live_strategy = mode == 'live' and repo.get_control('runtime_kind') == 'live_strategy'
+        if live_strategy and not _live_strategy_identity(repo, state, ledger):
+            raise ValueError('실계좌 실행과 저장된 장부의 계좌가 다릅니다.')
         if action=='start' and not can_start(state):
             raise ValueError('현재 엔진 상태에서 시작할 수 없습니다.')
         for row in repo.recent('order_intents',10000):
@@ -106,14 +124,20 @@ def request_command(repo,action,*,run_id,environment,symbol=None,now=None):
                 result.append(row);return state
         if action=='sell_symbol':
             from .portfolio.models import decimal
-            ledger=repo.load_state() or {}
-            position=(ledger.get('broker',{}).get('positions') or {}).get(symbol,{})
-            if mode!='paper' or decimal(position.get('qty','0'))<=0:
+            broker = ledger.get('broker') or {}
+            if live_strategy:
+                # 체결 확인 작업이 전략 체크포인트보다 먼저 커밋될 수 있다.
+                # 실제 수량과 진행 중 청산 의도는 전용 장부를 다시 읽는다.
+                broker = repo.get_control('live_portfolio_v1', {}) or {}
+                if broker.get('mode') != 'live' or broker.get('account_seq') != state.get('account_seq'):
+                    raise ValueError('실계좌 관리 수량의 출처를 확인하지 못했습니다.')
+            position=(broker.get('positions') or {}).get(symbol,{})
+            if (mode!='paper' and not live_strategy) or decimal(position.get('qty','0'))<=0:
                 raise ValueError('전략 관리 수량을 검증할 수 없습니다.')
-            if symbol in (ledger.get('broker',{}).get('exit_intents') or {}):
+            if symbol in (broker.get('exit_intents') or {}):
                 raise ValueError('이미 매도 처리 중입니다. 남은 수량을 확인하세요.')
             orders=repo.recent('orders',10000)
-            if any(r.get('symbol')==symbol and str(r.get('side')).lower()=='sell' and str(r.get('status')).lower() not in {'filled','cancelled','rejected'} for r in orders):
+            if any(r.get('symbol')==symbol and str(r.get('side')).lower()=='sell' and str(r.get('status')).lower() not in {'filled','cancelled','canceled','rejected'} for r in orders):
                 raise ValueError('매도 주문이 진행 중입니다.')
         cid='ui-'+sha256(f"{run_id}:{state.get('heartbeat')}:{action}:{symbol}".encode()).hexdigest()
         result.append(enqueue(repo,action,run_id=run_id,account_seq=state.get('account_seq'),symbol=symbol,now=now,command_id=cid))
@@ -150,6 +174,11 @@ def render_controls(repo,*,positions,now=None,environment=None,readonly=False,co
     except (KeyError,ValueError,TypeError):active=False
     expected='live' if environment=='LIVE_LOCAL' else 'paper' if environment=='PAPER_LOCAL' else None
     active=bool(active and expected==state.get('mode') and not readonly)
+    # 화면용 스냅샷으로 표시하되 최종 요청에서는 현재 장부를 다시 검사한다.
+    ledger = ledger_state if ledger_state is not None else repo.load_state() or {}
+    live_strategy = expected == 'live' and _live_strategy_identity(repo, state, ledger)
+    if expected == 'live' and repo.get_control('runtime_kind') == 'live_strategy' and not live_strategy:
+        active = False
     from .dashboard.labels import label
     status=label(state.get('status','UNKNOWN')) if active else '연결 확인 필요 · 조회만 가능'
     if compact:
@@ -157,13 +186,12 @@ def render_controls(repo,*,positions,now=None,environment=None,readonly=False,co
         columns=st.columns([2,1,1])
         columns[0].markdown('**'+status+'**')
         if state.get('status')=='WAITING' and active:columns[0].caption('매매 시작 버튼 대기')
-        if state.get('status')=='RUNNING' and active:columns[0].caption('조건이 맞을 때만 모의 주문을 냅니다.')
+        if state.get('status')=='RUNNING' and active:
+            columns[0].caption('조건이 맞을 때 실제 주문을 전송합니다. 접수와 체결은 별도로 확인합니다.'
+                if expected=='live' else '조건이 맞을 때만 모의 주문을 냅니다.')
     else:st.write('**실행 상태 · '+status+'**')
     run=state['run_id']
     requests=[r for r in repo.recent('order_intents',200) if r.get('kind')=='dashboard_command' and r.get('run_id')==run]
-    # 표시용 스냅샷을 재사용하되 실제 매도 제출 시 request_command는
-    # 기준 장부를 다시 읽는다.
-    ledger = ledger_state if ledger_state is not None else repo.load_state() or {}
     selling=set((ledger.get('broker') or {}).get('exit_intents') or {})
     unresolved=[r for r in requests if r.get('status')=='pending']
     def submit(action,symbol=None):
@@ -182,7 +210,7 @@ def render_controls(repo,*,positions,now=None,environment=None,readonly=False,co
         if expected=='paper':st.caption('보유 수량과 미체결 주문이 모두 정리되면 매매 재개를 누를 수 있습니다.')
         st.caption('대상: '+(', '.join(str(r.get('symbol'))+' '+str(r.get('qty'))+'주' for r in positions) or '관리 포지션 없음/미확인'))
         confirm=st.checkbox('시스템 관리 포지션 전량 청산 위험을 확인했습니다.',key='confirm-stop-'+run)
-        live_ok=st.checkbox('마스킹된 실제 계좌 **의 청산 요청을 추가 확인합니다.',key='confirm-live-'+run) if expected=='live' else True
+        live_ok=st.checkbox('실제 계좌의 청산 요청임을 추가 확인했습니다.',key='confirm-live-'+run) if expected=='live' else True
         if st.button('일괄 매매 종료·청산 요청',disabled=not active or not confirm or not live_ok or any(r.get('action')=='stop_all' for r in unresolved),key='trading-stop'):submit('stop_all')
     from .portfolio.models import decimal
     from .dashboard.instrument_names import korean_name
@@ -198,7 +226,8 @@ def render_controls(repo,*,positions,now=None,environment=None,readonly=False,co
             if expected=='paper':st.caption('주 단위의 모의 보유 수량입니다. 금액에 맞춰 매수하므로 1주보다 적을 수 있어요.')
             st.caption(label(environment)+' · 시장가 위험/미체결 수량은 엔진에서 다시 확인합니다.')
             confirm=st.checkbox(f'{sell_label}를 확인합니다.',key='confirm-sell-'+symbol+'-'+run)
-            if st.button(sell_label,key='sell-'+symbol,disabled=not active or expected=='live' or not positive or not confirm or symbol in selling or any(r.get('symbol')==symbol and r.get('status')=='pending' for r in requests)):
+            if expected=='live':st.caption('증권사가 확인한 전략 관리 수량만 매도 요청합니다. 체결 전까지 보유 수량은 남습니다.')
+            if st.button(sell_label,key='sell-'+symbol,disabled=not active or (expected=='live' and not live_strategy) or not positive or not confirm or symbol in selling or any(r.get('symbol')==symbol and r.get('status')=='pending' for r in requests)):
                 submit('sell_symbol',symbol)
     if not compact:
         st.caption('주문 처리와 남은 수량은 매매 내역에서 확인하세요.')
@@ -208,5 +237,13 @@ def render_controls(repo,*,positions,now=None,environment=None,readonly=False,co
 def finish_session(repo,state):
     try:
         state.update(armed=False,running=False,status='OFFLINE')
-        repo.set_control(KEY,state)
+        if state.get('mode') == 'live':
+            # 종료 중 새 실행이 시작돼도 이전 프로세스가 새 실행 상태를 덮어쓰지 않는다.
+            def finish_current(current):
+                if all(current.get(key) == state.get(key) for key in ('mode', 'account_seq', 'run_id')):
+                    return {**current, 'armed': False, 'running': False, 'status': 'OFFLINE'}
+                return current
+            repo.update_control(KEY, finish_current, {})
+        else:
+            repo.set_control(KEY,state)
     except Exception: pass

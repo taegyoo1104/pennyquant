@@ -21,6 +21,7 @@ SessionQuant는 **OpenAI Codex와 함께 기획·구현·검증하는 모의매�
 | --- | --- |
 | 설치, API 없이 첫 재현 시나리오 실행 | [시작 안내](GETTING_STARTED.md) |
 | 실제 데이터로 모의매매, 자료 준비, 매매 시작·종료, 기록 확인 | [매일 운영하기](REALTIME_PAPER.md) |
+| 기존 전략을 실계좌에서 별도 준비·사전 검사·수동 실행 | [실계좌 눌림목 준비와 복구](LIVE_PULLBACK.md) |
 | Windows CMD → PuTTY → tmux, Tailscale 접속, 업데이트·마감 백업 | [GCP 운영](GCP_PAPER.md#windows-cmd에서-시작하기) |
 | 기존 REST 프로필에서 웹소켓 프로필로 전환 | [웹소켓 전환](WEBSOCKET_ROLLOUT.md) |
 | 분봉 지연이 API·DB·계산 중 어디서 생겼는지 확인 | [부담을 제한한 지연 진단](WEBSOCKET_ROLLOUT.md#다음-운영에서-분봉-지연-확인하기) |

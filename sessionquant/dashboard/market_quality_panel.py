@@ -54,7 +54,7 @@ def coverage_display(report, key):
     return f"{metric['verified']} / {required}"
 
 
-def render_quality(state, *, performance=None, details=True, show_benchmarks=True):
+def render_quality(state, *, performance=None, details=True, show_benchmarks=True, execution_mode='paper'):
     import streamlit as st
     from datetime import datetime, timezone
     from ..models import utc
@@ -84,7 +84,8 @@ def render_quality(state, *, performance=None, details=True, show_benchmarks=Tru
               'five_bars':'5분봉 확보','fifteen_bars':'15분봉 확보','strategy_rvol':'전략 RVOL'}
     for column,(key,label) in zip(columns,labels.items()):
         help_text = ('현재 전략에 전달할 수 있는 RVOL이 있는 종목 수입니다. 매수 승인 수나 RVOL 배수가 아닙니다.'
-                     if key == 'strategy_rvol' else '실제 계좌 권한 확인 수입니다. 모의매매 허용 여부와 다릅니다.'
+                     if key == 'strategy_rvol' else ('이 시세 기록에 포함된 계좌 자격 확인 수입니다. 실제 주문 직전 계좌·허용 종목·수수료를 다시 검사합니다.'
+                         if execution_mode == 'live' else '실제 계좌 권한 확인 수입니다. 모의매매 허용 여부와 다릅니다.')
                      if key == 'eligibility' else None)
         pending = preopen and key in {'minute_history', 'five_bars', 'fifteen_bars'}
         column.metric(label, '개장 대기' if pending else coverage_display(report, key), help=help_text)
@@ -107,8 +108,8 @@ def render_quality(state, *, performance=None, details=True, show_benchmarks=Tru
             '값 충돌 분봉 시각':', '.join(timestamp(t) for t in bars.get('conflicting_examples',[])),
             '평가 당시 분봉 지연(초)':bars.get('age_seconds'),'분봉 수신 지연(초)':bars.get('latest_receipt_lag_seconds'),
             'RVOL(비교 근거 검증값)':volume.get('value'),'RVOL(계산값·비교 근거 미확인 가능)':volume.get('calculated_value'),
-            'Paper 거래 조건':(item.get('paper_eligibility') or {}).get('status','strict'),
-            'Paper 가정':', '.join((item.get('paper_eligibility') or {}).get('assumptions',[])),
+            ('시세 입력 조건' if execution_mode == 'live' else 'Paper 거래 조건'):(item.get('paper_eligibility') or {}).get('status','strict'),
+            ('시세 입력 가정 · 주문 자격과 별개' if execution_mode == 'live' else 'Paper 가정'):', '.join((item.get('paper_eligibility') or {}).get('assumptions',[])),
             '전략에 전달한 RVOL':item.get('strategy_rvol'),'전략 RVOL 근거 상태':item.get('strategy_rvol_status'),
             '완전한 과거 거래일':volume.get('complete_sessions'),
             '필요 거래일':volume.get('required_sessions',20),'RVOL 부족 입력':', '.join(volume.get('reasons',[])),
@@ -117,7 +118,8 @@ def render_quality(state, *, performance=None, details=True, show_benchmarks=Tru
     _table(rows)
     if details:
         render_quality_details(report, performance, show_benchmarks=show_benchmarks)
-    st.caption('실제 계좌 자격과 거래량 비교 근거는 별도로 표시합니다. 관측 시세 기반 모의거래 정책에서는 상장 상태와 시세 품질을 확인한 뒤 가상의 소수점 거래를 허용하고, 완전한 20거래일의 계산 RVOL을 비교 근거 미검증 상태로 사용합니다. 누락·충돌 봉은 보간하지 않습니다.')
+    st.caption('시세 입력 조건만으로 실주문을 허용하지 않습니다. 실제 주문 직전에 허용 종목·계좌 자격·수수료·호가를 별도로 검사합니다. 누락·충돌 봉은 보간하지 않습니다.'
+        if execution_mode == 'live' else '실제 계좌 자격과 거래량 비교 근거는 별도로 표시합니다. 관측 시세 기반 모의거래 정책에서는 상장 상태와 시세 품질을 확인한 뒤 가상의 소수점 거래를 허용하고, 완전한 20거래일의 계산 RVOL을 비교 근거 미검증 상태로 사용합니다. 누락·충돌 봉은 보간하지 않습니다.')
 
 
 def render_quality_details(report, performance=None, *, show_benchmarks=True):

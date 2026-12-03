@@ -8,3 +8,6 @@ flock -n 8 || { echo '다른 시작·업데이트·마감 작업이 진행 중�
 [[ ! -e /etc/sessionquant/projection-preparation-blocked ]] || {
     echo '조회 요약 준비 작업의 종료를 확인하지 못했습니다. 해당 컨테이너를 확인한 뒤 재개하세요.' >&2; exit 1;
 }
+[[ ! -e /etc/sessionquant/live-recovery-required ]] || {
+    echo '실계좌 실행의 주문·잔고 확인이 필요합니다. 자동 모의 전환·배포·마감을 보류합니다.' >&2; exit 1;
+}

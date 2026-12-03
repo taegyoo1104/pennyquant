@@ -51,7 +51,8 @@ class SessionEngine:
                  strict_market_data: bool = False, exit_policy: ExitPolicy | None = None, macro_reference_risk=None, record_inputs=False, research_replay=False,
                  candidate_settings=None, paper_data_policy='strict', quote_entry_guard=None,
                  benchmark_collection_enabled=None,market_reference_symbols=None,execution_clock=None,quote_recovery_wait=False,
-                 submission_quote_buys=False,submission_quote_sells=False,auxiliary_storage=None):
+                 submission_quote_buys=False,submission_quote_sells=False,auxiliary_storage=None,
+                 execution_broker=None, live_entry_check=None):
         from .portfolio.selection import PortfolioCandidateSelector,CandidateSettings
         self.candidate_selector=PortfolioCandidateSelector(CandidateSettings(enabled=False) if candidate_settings is None else candidate_settings)
         self.quote_entry_guard=quote_entry_guard
@@ -95,7 +96,12 @@ class SessionEngine:
         if strategy=='pullback_simple' and hasattr(watchlist_policy,'pattern_provider'):
             from .market.simple_pullback import progress
             watchlist_policy.pattern_provider=lambda symbol,now:progress(indicators(self.market.bars.get(symbol,[]),now))
-        self.broker = PaperBroker(settings or PortfolioSettings())
+        self.broker = execution_broker if execution_broker is not None else PaperBroker(settings or PortfolioSettings())
+        self.live_execution = getattr(self.broker, 'execution_mode', 'paper') == 'live'
+        self.environment = 'LIVE_LOCAL' if self.live_execution else 'PAPER_LOCAL'
+        self.live_entry_check = live_entry_check
+        if self.live_execution and (synthetic or research_replay or submission_quote_buys or submission_quote_sells):
+            raise ValueError('실계좌 실행에는 합성·재생·모의 즉시 체결을 사용할 수 없습니다.')
         if paper_data_policy == 'observed_paper_v1' and self.broker.settings.paper_fill_model != 'market_v2':
             raise ValueError('실데이터 Paper 정책은 market_v2 체결 모형이 필요합니다.')
         self.failed = False
@@ -119,14 +125,18 @@ class SessionEngine:
         if stored is not None:
             if not restore:
                 raise ValueError("이미 저장된 상태가 있습니다. 복구 옵션 또는 별도 DB를 사용하세요.")
-            if (stored.get("schema_version") not in (2, 3) or stored.get("environment") != "PAPER_LOCAL"
+            if (stored.get("schema_version") not in (2, 3) or stored.get("environment") != self.environment
                     or (stored.get('strict_market_data',False) and not strict_market_data)
                     or stored.get("strategy") != strategy or stored.get("synthetic") != synthetic
                     or stored.get("use_news", True) != use_news
                     or stored.get('paper_data_policy','strict') != paper_data_policy
                     or stored.get("use_market_filter", True) != use_market_filter):
                 raise ValueError("저장된 실행 환경·전략·자료 유형이 다릅니다. 기존 기록을 덮어쓰지 않습니다.")
-            self.broker = PaperBroker.from_state(stored["broker"], settings)
+            if self.live_execution:
+                self.broker = type(self.broker).from_state(stored['broker'], settings,
+                    repository=self.repo, account_seq=self.broker.account_seq)
+            else:
+                self.broker = PaperBroker.from_state(stored["broker"], settings)
             if stored.get('candidate_selection') is not None and stored['candidate_selection']!=asdict(self.candidate_selector.settings):
                 raise ValueError('후보 선정 정책이 저장된 실행과 다릅니다. 별도 DB를 사용하세요.')
             self.last_time = utc(stored["last_time"]) if stored.get("last_time") else None
@@ -156,7 +166,7 @@ class SessionEngine:
                     if name != "schema_version":
                         merged[name].update(chunk.get(name, {}))
             self.market.restore(merged)
-        elif self.repo.get_control("runtime_kind") not in (None, "sessionquant"):
+        elif self.repo.get_control("runtime_kind") not in (None, "live_strategy" if self.live_execution else "sessionquant"):
             raise ValueError("기존 PennyQuant DB는 호환 실행 경로로 열거나 새 DB를 지정하세요.")
         self.manager = PortfolioManager(self.broker,self.exit_policy)
         self.exit_manager = SessionExitManager(self.broker)
@@ -298,7 +308,7 @@ class SessionEngine:
         self._market_storage_version = 3
         broker_state = self.broker.to_state()
         # 이전 실행 파일은 오래된 호가를 조용히 복구하지 않고 버전 3을 거부한다.
-        state = {"schema_version": 3, "environment": "PAPER_LOCAL", "strategy": self.strategy,
+        state = {"schema_version": 3, "environment": self.environment, "strategy": self.strategy,
                  'candidate_selection':asdict(self.candidate_selector.settings),
                  'risk_policy_version':2,'exit_policy':serialize(self.exit_policy),'risk_provider_cache':self.risk_provider_cache,
                  "strict_market_data":self.market.strict_data,
@@ -313,19 +323,22 @@ class SessionEngine:
                  "market_symbols": sorted(self.market_symbols), "consumed_signals": sorted(self.consumed_signals),
                  "risk_records": self.risk_records}
         self.repo.save_state(state)
-        for order in self.broker.orders.values():
+        # 실계좌 주문·체결·잔고는 증권사 확인 작업만 기록한다. 전략 체크포인트가
+        # 실제 누적 체결이나 확정 수수료를 오래된 시세 가정으로 덮어쓰지 않는다.
+        for order in (() if self.live_execution else self.broker.orders.values()):
             row = serialize(order)
             row.update(serialize(order.intent))
             row['expected_price'] = serialize(order.expected_price)
             self._record_changed("orders", order.client_id, row)
-        for fill in self.broker.fills:
+        for fill in (() if self.live_execution else self.broker.fills):
             row=serialize(fill)
             order=self.broker.orders.get(fill.client_id)
             timing_key=fill.side+'_fill_timing'
             if order and order._order_audit().get(timing_key)=='submission_quote':
                 row[timing_key]='submission_quote' if fill.timestamp==order.submitted_at else 'next_quote'
             self._record_changed("executions", fill.id, row)
-        self.repo.replace_positions(self.broker.positions)
+        if not self.live_execution:
+            self.repo.replace_positions(self.broker.positions)
         for alert in self.broker.alerts:
             self._record_changed("alerts", alert["id"], alert)
         account = serialize(self.broker.get_account())
@@ -337,7 +350,8 @@ class SessionEngine:
         self.repo.record("reconciliations", {"id": now.isoformat(), "timestamp": now, **self.broker.reconcile()})
         regime = self.market.regime(now).to_dict()
         self.repo.record("market_regimes", {"id": now.isoformat(), "timestamp": now, **regime})
-        context = {"environment": "PAPER_LOCAL", "mode": "paper", "live_orders_enabled": False,
+        context = {"environment": self.environment, "mode": "live" if self.live_execution else "paper",
+                   "live_orders_enabled": bool(self.live_execution and self.control_state and self.control_state.get('armed')),
                    "synthetic": self.synthetic, "strategy": self.strategy, "updated_at": now.isoformat(),
                    'paper_data_policy':self.market.paper_data_policy,
                    'benchmark_collection_enabled':self.benchmark_collection_enabled,
@@ -347,7 +361,9 @@ class SessionEngine:
                    'risk_policy_version':2,'exit_policy':serialize(self.exit_policy),'risk_snapshot':risk_snapshot,
                    'macro_reference_risk':self.reference_risk_status,
                    'candidate_selection':asdict(self.candidate_selector.settings),
-                   "paper_fill_model":self.broker.settings.paper_fill_model, "paper_ledger_version":2,
+                   "paper_fill_model":None if self.live_execution else self.broker.settings.paper_fill_model,
+                   "paper_ledger_version":None if self.live_execution else 2,
+                   "execution_mode":'live' if self.live_execution else 'paper',
                    'quote_recovery_wait':self.quote_recovery_wait,
                    'submission_quote_buys':self.submission_quote_buys,
                    'submission_quote_sells':self.submission_quote_sells,
@@ -387,7 +403,7 @@ class SessionEngine:
         if self.market.strict_data:
             from .market.reporting import persist_quality
             persist_quality(self,now)
-        self.repo.set_control("runtime_kind", "sessionquant")
+        self.repo.set_control("runtime_kind", "live_strategy" if self.live_execution else "sessionquant")
         self._last_summary = {k:v for k,v in broker_state.items() if k != 'last_event_at'}
         self._last_persist_at = now
 
@@ -412,6 +428,13 @@ class SessionEngine:
             return {'reason':'evidence_unavailable'}
 
     def _execution_eligibility_allowed(self, quote, now):
+        if self.live_execution:
+            try:
+                if (not self.broker.ready or self.live_entry_check is None
+                        or self.live_entry_check(quote.symbol, now) is not True):
+                    return False
+            except Exception:
+                return False
         from .market.scanner import eligibility_blockers
         return not eligibility_blockers(quote.symbol, self.market.eligibility.get(quote.symbol), now,
             max_eligibility_age_seconds=self.market.max_eligibility_age_seconds,
@@ -459,6 +482,16 @@ class SessionEngine:
         try:
             scope = getattr(self.watchlist_policy, 'read_scope', nullcontext)
             with self.repo.transaction(), scope(), self.market.evaluation_scope():
+                if self.live_execution and self.control_state is not None:
+                    current_control = self.repo.get_control('trade_control_state', {}) or {}
+                    if (any(current_control.get(key) != self.control_state.get(key)
+                            for key in ('mode', 'account_seq', 'run_id'))
+                            or any(type(current_control.get(key)) is not bool
+                                   for key in ('armed', 'running', 'draining'))):
+                        raise RuntimeError('실계좌 실행 제어의 계좌·실행 식별자가 바뀌었습니다. 재확인이 필요합니다.')
+                    # 접수 대사 후 heartbeat가 최신 중지·청산 설정을 과거 메모리 값으로
+                    # 되돌리지 않는다. 시작 명령은 아래의 검증된 요청 큐로만 처리한다.
+                    self.control_state.update(current_control)
                 self.last_decision_at=now
                 for raw in events:
                     self._ingest(raw)
@@ -507,7 +540,7 @@ class SessionEngine:
                             self.broker.cancel_order(order.client_id,now,reason='news_risk_restriction')
                         elif reference_blocked:
                             self.broker.cancel_order(order.client_id,now,reason='macro_reference_risk_restriction')
-                        elif not self._quote_entry_allowed(order.intent.symbol,now):
+                        elif not self.live_execution and not self._quote_entry_allowed(order.intent.symbol,now):
                             if self.quote_recovery_wait:
                                 if order.status in {'submitted','accepted','partial'}:
                                     order.unfilled_reason='websocket_quote_unavailable'
@@ -524,7 +557,12 @@ class SessionEngine:
                             order.quote_wait['recovered_at']=now.isoformat()
                             if order.unfilled_reason=='websocket_quote_unavailable':
                                 order.unfilled_reason='awaiting_post_acceptance_quote'
-                if manual_halt:
+                # 실계좌 접수 후 자료 준비 상태가 잠시 바뀌는 것은 취소 사유가 아니다.
+                # 명시적 중지·청산과 실제 위험 제한은 별도로 적용한다.
+                cancel_buys = manual_halt if not self.live_execution else (
+                    self.repo.get_control('manual_halt', False) is True or
+                    (self.control_state is not None and not self.control_state['running']))
+                if cancel_buys:
                     for order in self.broker.get_open_orders():
                         if order.intent.side == "buy":
                             self.broker.cancel_order(order.client_id,now,reason='operator_stop_or_data_not_ready')
@@ -598,6 +636,11 @@ class SessionEngine:
                         self._batch_scope_blockers.setdefault(symbol,[]).append(code)
                         decision=replace(decision,eligible=False,signal=None,
                             blockers=tuple(dict.fromkeys([*decision.blockers,code])))
+                    if self.live_execution:
+                        quote = self.market.quotes.get(symbol)
+                        if quote is None or not self._execution_eligibility_allowed(quote, now):
+                            decision = replace(decision, eligible=False, signal=None,
+                                blockers=tuple(dict.fromkeys([*decision.blockers, 'live_entry_unverified'])))
                     decisions.append((decision, risk))
                     if self.market.strict_data:
                         self.market.quality_rows[symbol]['blockers'] = list(decision.blockers)

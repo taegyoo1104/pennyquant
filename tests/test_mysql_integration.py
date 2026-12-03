@@ -1205,3 +1205,115 @@ def test_mysql_system_summary_bounds_payloads_and_isolates_namespaces(mysql_repo
     repo,other=mysql_repositories(),mysql_repositories()
     assert_projection(repo)
     assert other.recent_pipeline_summary()==[]
+
+
+def _mysql_live_execution(mysql_repositories):
+    from types import SimpleNamespace
+    from sessionquant.live.broker import FractionalLiveBroker
+    from sessionquant.live.portfolio import LivePortfolioBroker, LiveOrderWorker
+    from sessionquant.portfolio.models import PortfolioSettings
+    from test_live_strategy_execution import FakeExecutionMarket, NOW
+    repo = mysql_repositories(environment='LIVE_LOCAL')
+    repo.set_control('trade_control_state', {'mode': 'live', 'running': True, 'draining': False,
+                                           'armed': True, 'run_id': uuid4().hex, 'account_seq': 7})
+    settings = PortfolioSettings(max_positions=3, preferred_positions=3)
+    clock = lambda: NOW
+    market = FakeExecutionMarket(clock)
+    broker = FractionalLiveBroker(market, repo, armed=True, multi_strategy=True, clock=clock)
+    portfolio = LivePortfolioBroker(settings, repo, 7, clock=clock)
+    worker = LiveOrderWorker(portfolio, broker, eligibility_verifier=lambda *args: True, clock=clock)
+    return SimpleNamespace(repo=repo, market=market, portfolio=portfolio, broker=broker,
+                           worker=worker, settings=settings, clock=clock)
+
+
+@pytest.mark.parametrize('abort_before_commit', [False, True])
+async def test_mysql_live_order_is_committed_before_post_or_never_sent(mysql_repositories, monkeypatch,
+                                                                    abort_before_commit):
+    from sessionquant.live.portfolio import broker_id
+    from test_live_strategy_execution import NOW, buy, quote
+    env = _mysql_live_execution(mysql_repositories)
+    reader = mysql_repositories(env.repo.config.namespace, environment='LIVE_LOCAL')
+    try:
+        await env.worker.poll_once()
+        env.portfolio.submit_buy_with_quote(buy(), quote(), NOW)
+        assert reader.get_control('live_portfolio_v1')['orders']['buy-1']['status'] == 'submitted'
+        set_control = env.repo.set_control
+        def save_or_rollback(name, value):
+            set_control(name, value)
+            if (abort_before_commit and name == 'fractional_strategy_v1'
+                    and any(row['status'] == 'SUBMITTING' for row in value['orders'].values())):
+                raise RuntimeError('SQL 갱신 후 커밋 직전 모의 장애')
+        monkeypatch.setattr(env.repo, 'set_control', save_or_rollback)
+        def inspect_durable_state(request, payload):
+            # 다른 연결에서 보이는 값은 전송 전에 실제로 커밋된 장부다.
+            assert not env.repo._in_transaction
+            queued = reader.get_control('live_portfolio_v1')['orders']['buy-1']
+            sending = reader.get_control('fractional_strategy_v1')['orders'][payload['clientOrderId']]
+            assert queued['status'] == 'submitted' and sending['status'] == 'SUBMITTING'
+            assert reader.all('executions') == []
+        env.market.before_post = inspect_durable_state
+        if abort_before_commit:
+            with pytest.raises(RuntimeError):
+                await env.worker.poll_once()
+            assert env.market.posts == []
+            assert broker_id('buy-1') not in reader.get_control('fractional_strategy_v1')['orders']
+        else:
+            await env.worker.poll_once()
+            assert len(env.market.posts) == 1
+            assert reader.get_control('fractional_strategy_v1')['orders'][broker_id('buy-1')]['status'] == 'PENDING'
+        assert reader.all('executions') == [] and reader.all('positions') == []
+    finally:
+        await env.market.client.aclose()
+
+
+async def test_mysql_live_partial_fill_restart_preserves_exactly_once_quantity(mysql_repositories):
+    from decimal import Decimal
+    from sessionquant.live.broker import FractionalLiveBroker
+    from sessionquant.live.portfolio import LivePortfolioBroker, LiveOrderWorker
+    from test_live_strategy_execution import NOW, buy, quote
+    env = _mysql_live_execution(mysql_repositories)
+    other = mysql_repositories(environment='LIVE_LOCAL')
+    try:
+        await env.worker.poll_once()
+        env.portfolio.submit_buy_with_quote(buy(), quote(), NOW)
+        await env.worker.poll_once()
+        env.market.fill('broker-1', qty='.3', status='PARTIAL_FILLED', fee='.006')
+        await env.worker.poll_once()
+        restored_repo = mysql_repositories(env.repo.config.namespace, environment='LIVE_LOCAL')
+        restored = LivePortfolioBroker(env.settings, restored_repo, 7, clock=env.clock)
+        broker = FractionalLiveBroker(env.market, restored_repo, armed=True, multi_strategy=True, clock=env.clock)
+        worker = LiveOrderWorker(restored, broker, eligibility_verifier=lambda *args: True, clock=env.clock)
+        for _ in range(2):
+            await worker.poll_once()
+        assert restored.positions['AAPL'].qty == Decimal('.3')
+        assert len(restored_repo.all('executions')) == 1
+        env.market.fill('broker-1', qty='1', fee='.02')
+        for _ in range(2):
+            await worker.poll_once()
+        assert len(env.market.posts) == 1
+        assert restored.positions['AAPL'].qty == 1
+        assert restored.positions['AAPL'].entry_fee == Decimal('.02')
+        assert restored.cash == Decimal('79.98')
+        fills = restored_repo.all('executions')
+        assert len(fills) == 2 and sum(Decimal(row['qty']) for row in fills) == 1
+        assert Decimal(restored_repo.all('positions')[0]['qty']) == 1
+        assert env.repo.get_control('live_portfolio_v1')['orders']['buy-1']['status'] == 'filled'
+        assert other.get_control('live_portfolio_v1') is None
+        assert other.all('orders') == other.all('positions') == other.all('executions') == []
+    finally:
+        await env.market.client.aclose()
+
+
+def test_mysql_live_account_lease_blocks_same_account_across_namespaces(mysql_repositories):
+    from sessionquant.live.strategy_runtime import account_lease
+    first, second = mysql_repositories(environment='LIVE_LOCAL'), mysql_repositories(environment='LIVE_LOCAL')
+    account_seq = uuid4().int % 2_000_000_000 + 1
+    assert first.namespace != second.namespace
+    with account_lease(first, account_seq):
+        with pytest.raises(RuntimeError, match='같은 계좌'):
+            with account_lease(second, account_seq):
+                pytest.fail('다른 네임스페이스에서도 동일 계좌 실행은 겹칠 수 없습니다.')
+        with account_lease(second, account_seq + 1):
+            assert second._execute('SELECT 1', fetch='one') == (1,)
+    with account_lease(second, account_seq):
+        assert second._execute('SELECT 1', fetch='one') == (1,)

@@ -87,10 +87,17 @@ def link(label,page,panel=None):
         st.rerun(scope='app')
 
 
+def live_strategy_view(data):
+    """표시 구분일 뿐 주문 권한을 부여하지 않는다. 권한은 명령 처리 시 다시 검사한다."""
+    return (data.context.get('environment') == 'LIVE_LOCAL'
+        and data.context.get('execution_mode') == 'live'
+        and data.context.get('strategy') == 'pullback_simple')
+
+
 def main_news(data,view,now):
     from .news_panel import current_company_news
     # 활성 장부만 보유 내역을 제공한다. 실제 포지션과 모의 포지션은 합치지 않는다.
-    actual=view['environment']=='LIVE_LOCAL'
+    actual=view['environment']=='LIVE_LOCAL' and not live_strategy_view(data)
     scoped=SimpleNamespace(actual_account=data.actual_account if actual else None,watchlist_state=data.watchlist_state)
     scoped_view={**view,'positions':[] if actual else view['positions']}
     originals={r.get('id'):r for r in data.tables['news_events'] if r.get('id')}
@@ -154,6 +161,10 @@ def render_account_overview(data,view,path,usage_path=None,usage_environment=Non
     from ..database.repository import Repository
     from ..trading_controls import render_controls
     now=datetime.now(timezone.utc)
+    strategy_live = live_strategy_view(data)
+    if strategy_live:
+        st.markdown('**SESSIONQUANT · 실계좌 전략 매매**')
+        st.caption('주문 접수와 체결을 구분합니다. 보유 수량과 매매 기록은 증권사 확인 결과로 반영합니다.')
     repo=None
     if data.connected:
         try:
@@ -190,7 +201,14 @@ def render_account_overview(data,view,path,usage_path=None,usage_environment=Non
     actual=view['environment']=='LIVE_LOCAL'
     snapshot=data.actual_account or {}
     account=view['account']
-    if actual:
+    if strategy_live:
+        from .session_app import decimal_value
+        cash=decimal_value(account.get('cash'));reserved=decimal_value(account.get('reserved_cash'))
+        cols[0].metric('전략 운용 총자산 · 실계좌',usd(account.get('equity')))
+        cols[1].metric('전략 매수 가능 금액',usd(cash-reserved) if cash is not None and reserved is not None else '—')
+        cols[2].metric('전략 누적 실현손익',usd(account.get('realized_pnl')))
+        st.caption('이 전략의 배정 자금과 확인된 체결 기준입니다. 계좌 전체 자산과 구분하며, 미체결 매수 예약금은 사용 가능 금액에서 제외합니다.')
+    elif actual:
         market=((snapshot.get('summary') or {}).get('marketValue') or {}).get('amount') or {}
         cols[0].metric('미국 주식 평가금액 · 실제 계좌',usd(market.get('usd')))
         cols[1].metric('USD 매수 가능 금액 · 실제 계좌',usd((snapshot.get('buying_power') or {}).get('USD')))
@@ -214,8 +232,16 @@ def render_account_overview(data,view,path,usage_path=None,usage_environment=Non
     cols[3].metric('이번 달 AI 비용 / 월 한도액',usd(summary.get('month'))+' / '+usd(summary.get('monthly_hard_budget_usd')),
         help='이번 달 추정 사용액과 프로그램의 월 사용 한도입니다. OpenAI 실제 잔액이 아닙니다.')
     cols[3].caption('총 충전액(수동 입력): '+usd(summary.get('deposited')))
+    if strategy_live:
+        st.subheader('집중 종목 · 실계좌 전략 진행')
+        if 'watchlist_state' in data.unavailable:
+            st.info('집중 종목 목록 조회 미완료 · 다음 갱신을 기다립니다.')
+        else:
+            from .home_cards import render_focus_cards
+            render_focus_cards(data.watchlist_state, data.context.get('strategy_lab'),
+                quotes=view['quotes'], now=now, execution_mode='live')
     st.subheader('보유 종목')
-    if actual:st.info('실계좌 관리 포지션 연결은 미확인입니다. 전체 계좌 보유와 자동 합산하지 않습니다.')
+    if actual and not strategy_live:st.info('실계좌 관리 포지션 연결은 미확인입니다. 전체 계좌 보유와 자동 합산하지 않습니다.')
     else:_table([{k:r[k] for k in ('종목','보유 수량','평균 매수가','평가액','평가 손익','평가 수익률')} for r in view['positions'][:5]],'보유 종목이 없습니다.')
     link('보유 전체 보기','매매 내역')
     st.subheader('최근 거래')
@@ -357,7 +383,7 @@ def render_daily_performance(data):
     from .session_app import _table
     from .performance_display import daily_performance_points, daily_performance_rows, daily_chart_spec
     points = daily_performance_points(data.tables['daily_performance'], datetime.now(timezone.utc))
-    st.subheader('일별 모의매매 성과')
+    st.subheader('일별 실계좌 전략 성과' if live_strategy_view(data) else '일별 모의매매 성과')
     st.caption('미국 날짜 기준 하루의 마지막 저장값입니다. 오늘 값은 새 기록을 조회할 때 같은 날짜에서 갱신됩니다. 마지막 기록 시각은 한국시간입니다.')
     if points:
         import pandas as pd
@@ -370,7 +396,9 @@ def render_daily_performance(data):
                 st.caption(field+'을 계산할 기준 자료가 없습니다.')
         _table(daily_performance_rows(points))
         st.caption('일간 수익률 = (총자산 ÷ 하루 시작 자산 − 1) × 100. 보유 종목의 평가손익과 이미 낸 수수료를 포함합니다. 기준 자료가 없으면 —로 표시합니다.')
-        st.caption('누적 실현손익($)은 이 모의 장부에서 매도로 확정된 손익의 합계이며, 하루 손익이나 수익률이 아닙니다. 신규 매수 중지는 손실 한도에 따른 중지 여부입니다.')
+        st.caption(('누적 실현손익($)은 이 실계좌 전략 장부에서 확인한 매도 손익의 합계입니다. 수수료 미확정분은 이후 정정될 수 있습니다.'
+            if live_strategy_view(data) else '누적 실현손익($)은 이 모의 장부에서 매도로 확정된 손익의 합계이며, 하루 손익이나 수익률이 아닙니다.')+
+            ' 신규 매수 중지는 손실 한도에 따른 중지 여부입니다.')
         st.caption('표·축·도움말은 소수점 둘째 자리까지 버림 표시합니다. 차트 좌표와 원본 장부는 정밀도를 유지합니다. 최근 최대 2,000일 기록을 표시합니다.')
     else:
         st.info('아직 날짜와 시각이 확인된 일별 성과 기록이 없습니다.')
