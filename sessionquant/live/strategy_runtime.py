@@ -15,6 +15,7 @@ from ..models import jsonable
 from .broker import FractionalLiveBroker
 from .commissions import commission_day, load_commission_estimate
 from .strategy_config import LiveStrategyConfig, load_live_strategy_config
+from .storage import StorageGate
 
 
 IDENTITY = 'live_strategy_identity_v1'
@@ -99,6 +100,7 @@ def bind_live_identity(repo, config, account_seq):
 async def preflight(config: LiveStrategyConfig):
     """증권사에는 조회만 하고, 별도 장부에 점검 결과를 남긴다."""
     market = TossMarketClient()
+    broker = None
     try:
         account_seq = await select_account(market)
         with ExitStack() as stack:
@@ -112,8 +114,14 @@ async def preflight(config: LiveStrategyConfig):
             broker = FractionalLiveBroker(market, repo, armed=False, multi_strategy=True,
                                          max_positions=config.settings.max_positions)
             reconciled = await broker.reconcile()
+            await broker.refresh_entry_constraints(wait=True)
             now = datetime.now(timezone.utc)
             blockers = config.configuration_blockers(now)
+            blockers.extend(broker.entry_blockers)
+            storage = StorageGate()
+            storage_ready = storage.permits(now)
+            if not storage_ready:
+                blockers.append(storage.reason)
             commission_rate = None
             commission_error = None
             try:
@@ -140,11 +148,15 @@ async def preflight(config: LiveStrategyConfig):
                       'allocated_cash': str(config.settings.initial_cash),
                       'allowed_symbols': list(config.allowed_symbols),
                       'symbol_configuration_status': 'CONFIGURED' if config.allowed_symbols else 'UNCONFIGURED',
+                      'storage_supervised': storage.supervised,
+                      'storage_ready': storage_ready if storage.supervised else None,
                       'managed_positions': {symbol: str(qty) for symbol, qty in broker.owned_quantities().items()},
                       'buy_blockers': blockers, 'order_poll_seconds': config.order_poll_seconds}
             repo.set_control(PREFLIGHT, report)
             return report
     finally:
+        if broker is not None:
+            await broker.close_entry_checks()
         await market.aclose()
 
 

@@ -30,6 +30,8 @@ CONTAINER = 'sessionquant-live-manual'
 DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
 LOCKS = tuple(Path('/run') / f'sessionquant-{name}.lock'
               for name in ('lifecycle', 'update', 'stop', 'backup', 'live-manual'))
+STORAGE_RESERVE = 2 * 1024 ** 3
+STORAGE_POLL_SECONDS = 5
 
 
 def run(args, **kwargs):
@@ -174,6 +176,7 @@ def compose_command(root=ROOT):
 def runtime_command(args, compose, *, run_id):
     command = compose + ['run', '--rm', '--no-deps', '-T', '--name', CONTAINER,
                          '--label', 'sessionquant.manual_run=' + run_id,
+                         '--env', 'SQ_LIVE_HEALTH_RUN_ID=' + run_id,
                          'live-app', 'python', '-m', 'sessionquant', 'live-strategy',
                          '--config', '/app/live-config/strategy.yaml']
     if args.action == 'preflight':
@@ -229,6 +232,115 @@ def clear_own_review(path, run_id):
     sync_directory(path.parent)
 
 
+def storage_problem(paths):
+    """실제 자료 경로가 놓인 파일시스템의 여유 공간과 inode를 함께 확인한다."""
+    try:
+        for path in paths:
+            existing = path
+            while not existing.exists():
+                existing = existing.parent
+            if shutil.disk_usage(existing).free < STORAGE_RESERVE:
+                return 'LOW_DISK_SPACE'
+            info = os.statvfs(existing)
+            if info.f_files and info.f_favail / info.f_files < 0.05:
+                return 'LOW_INODES'
+    except OSError:
+        return 'STORAGE_CHECK_FAILED'
+    return None
+
+
+def storage_health(path, run_id, reason=None):
+    """비밀이 없는 운영 상태만 root 소유 파일로 기록하고 앱에는 읽기 권한만 준다."""
+    value = {'version': 1, 'run_id': run_id, 'status': 'BLOCKED' if reason else 'OK',
+             'checked_at': datetime.now(timezone.utc).isoformat(), 'reason': reason or 'READY'}
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, prefix='.storage-', delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(value, handle)
+            handle.write('\n')
+            handle.flush()
+            os.fchown(handle.fileno(), 0, 1000)
+            os.fchmod(handle.fileno(), 0o640)
+            os.fsync(handle.fileno())
+        temporary.replace(path)
+        sync_directory(path.parent)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def supervise_runtime(command, env, log, health, run_id, paths):
+    """저용량 때 새 매수만 차단하며 취소·매도·대사를 수행하는 프로그램은 유지한다."""
+    process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
+                               stdout=log, stderr=subprocess.STDOUT)
+    blocked = None
+    announced = False
+    try:
+        while True:
+            blocked = blocked or storage_problem(paths)
+            try:
+                storage_health(health, run_id, blocked)
+            except OSError:
+                # 상태 쓰기 실패도 정상으로 갱신하지 않는다. 앱은 마지막 상태가
+                # 만료되면 새 매수를 차단하며 기존 주문의 대사는 계속한다.
+                blocked = blocked or 'HEALTH_WRITE_FAILED'
+            if blocked and not announced:
+                print('저장 공간 보호: 신규 매수를 차단했습니다. 기존 주문·보유 대사는 계속하며 복구 확인이 필요합니다.',
+                      flush=True)
+                announced = True
+            try:
+                returncode = process.wait(timeout=STORAGE_POLL_SECONDS)
+                return returncode, blocked
+            except subprocess.TimeoutExpired:
+                pass
+    finally:
+        # 운영자의 중단이나 예외 때만 Docker 클라이언트를 회수한다. 실제 컨테이너
+        # 종료는 호출자의 stop_owned_container가 소유권을 확인한 뒤 수행한다.
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=10)
+
+
+BACKUP_RESERVE = 2 * 1024 ** 3
+BACKUP_CHUNK = 1024 ** 2
+
+
+def backup_space(path, pending_bytes=0):
+    """백업을 실제로 쓰는 파일시스템의 예비 공간과 inode를 보전한다."""
+    info = os.statvfs(path)
+    available = info.f_bavail * info.f_frsize
+    inode_ok = not info.f_files or (info.f_favail >= 8 and info.f_favail / info.f_files >= 0.05)
+    if available < BACKUP_RESERVE + pending_bytes or not inode_ok:
+        raise ValueError('실계좌 백업 공간이 부족합니다. 여유 2GiB와 inode를 보전하고 이전 백업을 유지합니다.')
+
+
+def stop_backup_process(process):
+    """덤프 연결이 실패해도 호스트의 timeout·Docker 클라이언트를 함께 정리한다."""
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        # 부모가 먼저 종료돼도 TERM을 무시한 같은 그룹의 자식은 남기지 않는다.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    if process.poll() is None:
+        process.wait(timeout=5)
+
+
 def backup(compose, env, image, data=DATA):
     """실계좌 앱이 멈춘 동안 전용 DB를 논리 백업한다. 증권사 상태나 코드를 변경하지 않는다."""
     active = run(compose + ['ps', '--status', 'running', '--services', 'live-db'], env=env)
@@ -236,33 +348,45 @@ def backup(compose, env, image, data=DATA):
         raise ValueError('실행 중인 실계좌 DB가 없습니다. 빈 DB를 새로 만들어 백업하지 않습니다.')
     destination = data / 'backups'
     destination.mkdir(parents=True, mode=0o700, exist_ok=True)
+    backup_space(destination)
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     with tempfile.NamedTemporaryFile(dir=destination, prefix=f'live-{stamp}-', suffix='.sql.gz.part', delete=False) as output:
         temporary = Path(output.name)
     target = temporary.with_suffix('')
+    # mysql:8.4 이미지의 coreutils timeout을 사용한다. 명령이 없으면 실패하며,
+    # 호스트 클라이언트 연결이 끊겨도 컨테이너 안의 덤프를 무제한 실행하지 않는다.
     command = compose + ['exec', '-T', 'live-db', 'sh', '-c',
-        'MYSQL_PWD="$MYSQL_PASSWORD" exec mysqldump -u "$MYSQL_USER" --single-transaction --quick '
+        'MYSQL_PWD="$MYSQL_PASSWORD" exec timeout --kill-after=15 1800 mysqldump '
+        '-u "$MYSQL_USER" --single-transaction --quick '
         '--no-tablespaces --set-gtid-purged=OFF "$MYSQL_DATABASE"']
     try:
-        with tempfile.TemporaryFile() as errors:
-            process = subprocess.Popen(['timeout', '--kill-after=15', '1800', *command], env=env,
-                                       stdout=subprocess.PIPE, stderr=errors, stdin=subprocess.DEVNULL)
+        process = subprocess.Popen(['timeout', '--kill-after=15', '1800', *command], env=env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            with gzip.open(temporary, 'wb', compresslevel=1) as packed:
+                while chunk := process.stdout.read(BACKUP_CHUNK):
+                    # 압축이 안 되는 데이터와 gzip 버퍼·꼬리 부분의 여유도 남긴다.
+                    backup_space(destination, len(chunk) + 64 * 1024)
+                    packed.write(chunk)
+            backup_space(destination)
+            result = process.poll()
+            if result is None:
+                result = process.wait(timeout=30)
+            if result != 0:
+                raise ValueError('실계좌 DB 백업에 실패했습니다. 이전 백업을 보존했습니다.')
+        finally:
             try:
-                with gzip.open(temporary, 'wb', compresslevel=1) as packed:
-                    shutil.copyfileobj(process.stdout, packed, length=1024 * 1024)
-                if process.wait() != 0:
-                    raise ValueError('실계좌 DB 백업에 실패했습니다. 이전 백업을 보존했습니다.')
-            finally:
                 process.stdout.close()
-                if process.poll() is None:
-                    process.terminate()
-                    process.wait(timeout=20)
+            finally:
+                stop_backup_process(process)
         size = 0
         with gzip.open(temporary, 'rb') as source:
             for chunk in iter(lambda: source.read(1024 * 1024), b''):
                 size += len(chunk)
         if not size:
             raise ValueError('빈 SQL 백업은 완료로 기록하지 않습니다.')
+        backup_space(destination, 64 * 1024)
         with temporary.open('rb') as source:
             os.fsync(source.fileno())
         temporary.replace(target)
@@ -326,15 +450,25 @@ def main(argv=None):
         config = ETC / 'live/strategy.yaml'
         if not config.is_file() or config.is_symlink():
             raise ValueError('전용 실계좌 설정 /etc/sessionquant/live/strategy.yaml을 준비하세요.')
-        if shutil.disk_usage(DATA.parent).free < 2 * 1024 ** 3:
-            raise ValueError('실계좌 준비에 필요한 디스크 여유 2GiB가 없습니다.')
+        storage_paths = (DATA / 'state', DATA / 'mysql', DATA / 'reports', DATA / 'health')
+        if storage_problem(storage_paths):
+            raise ValueError('실계좌 준비에 필요한 디스크 여유 2GiB·inode를 확인하지 못했습니다.')
         state = DATA / 'state'
         state.mkdir(parents=True, mode=0o700, exist_ok=True)
         os.chown(state, 1000, 1000)
         reports = DATA / 'reports'
         reports.mkdir(mode=0o700, exist_ok=True)
+        health_directory = DATA / 'health'
+        health_directory.mkdir(mode=0o750, exist_ok=True)
+        os.chown(health_directory, 0, 1000)
+        os.chmod(health_directory, 0o750)
+        health = health_directory / 'storage.json'
         subprocess.run(compose + ['up', '-d', '--wait', '--wait-timeout', '240', 'live-db'],
                        env=env, check=True, timeout=270, stdin=subprocess.DEVNULL)
+        problem = storage_problem(storage_paths)
+        storage_health(health, run_id, problem)
+        if problem:
+            raise ValueError('DB 준비 후 디스크 여유를 확인하지 못했습니다. 실계좌 프로그램을 시작하지 않습니다.')
         stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         with tempfile.NamedTemporaryFile(mode='w', prefix=f'{args.action}-{stamp}-', suffix='.log',
                                          dir=reports, delete=False) as log:
@@ -344,16 +478,17 @@ def main(argv=None):
             if args.action == 'run':
                 mark_review(review, run_id, log.name, image)
             try:
-                result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
-                                        stdout=log, stderr=subprocess.STDOUT)
+                returncode, blocked = supervise_runtime(command, env, log, health, run_id, storage_paths)
             except BaseException:
                 # 클라이언트 종료만으로 컨테이너·체결 종료를 단정하지 않는다.
                 print('실행이 중단됐습니다. 남은 컨테이너와 토스 주문·잔고를 확인하세요.', flush=True)
                 raise
             finally:
                 stop_owned_container(run_id)
-            if result.returncode:
+            if returncode:
                 raise ValueError('실계좌 작업이 완료되지 않았습니다. 위 실행 기록과 실제 주문·잔고를 확인하세요.')
+            if blocked:
+                raise ValueError('저장 공간 보호가 실행되었습니다. 신규 매수를 재개하기 전에 공간·주문·잔고를 확인하세요.')
             if args.action == 'run':
                 clear_own_review(review, run_id)
             print('작업 종료. 실행 기록과 토스 계좌의 실제 주문·잔고를 확인하세요.', flush=True)

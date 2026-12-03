@@ -1,4 +1,5 @@
 """실계좌 주문 확인을 분봉 수집과 독립된 작업으로 연결한다."""
+import asyncio
 from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -10,6 +11,7 @@ from .broker import FractionalLiveBroker
 from .commissions import commission_day, load_commission_estimate
 from .portfolio import LiveOrderWorker
 from .strategy_runtime import select_account
+from .storage import StorageGate
 
 
 class CommissionGate:
@@ -18,6 +20,28 @@ class CommissionGate:
         self.engine, self.market = engine, market
         self.checked_at = self.attempted_at = None
         self.available = False
+        self._refresh_task = None
+
+    async def poll(self, now):
+        """수수료 HTTP 대기와 체결 대사를 분리하고 오류는 다음 확인 때 회수한다."""
+        if self._refresh_task is not None and self._refresh_task.done():
+            task, self._refresh_task = self._refresh_task, None
+            await task
+        if self._refresh_task is None:
+            self._refresh_task = asyncio.create_task(self.refresh(now))
+            # 즉시 끝난 캐시·모의 응답은 이번 순회에서 반영하되 네트워크는 기다리지 않는다.
+            await asyncio.sleep(0)
+            if self._refresh_task.done():
+                task, self._refresh_task = self._refresh_task, None
+                await task
+
+    async def aclose(self):
+        task, self._refresh_task = self._refresh_task, None
+        self.available = False
+        if task is not None:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     def permits(self, now):
         return (self.available and self.checked_at is not None
@@ -33,8 +57,8 @@ class CommissionGate:
             return
         self.attempted_at = now
         try:
-            rate = await load_commission_estimate(self.market, now)
-        except CapabilityUnavailable:
+            rate = await asyncio.wait_for(load_commission_estimate(self.market, now), timeout=10)
+        except (CapabilityUnavailable, asyncio.TimeoutError):
             self.available = False
             self.engine.repo.set_control('live_commission_check', {
                 'status': 'UNAVAILABLE', 'checked_at': now.isoformat(),
@@ -46,15 +70,15 @@ class CommissionGate:
         self.engine.broker.settings = settings
         self.engine.manager.settings = settings
         self.engine.exit_manager.manager.settings = settings
-        self.checked_at, self.available = now, True
         self.engine.repo.set_control('live_commission_check', {
             'status': 'CONFIRMED_ESTIMATE', 'checked_at': now.isoformat(),
             'commission_rate': str(rate), 'commission_free_notional': '0',
             'new_buys_allowed': True,
         })
+        self.checked_at, self.available = now, True
 
 
-def submission_guard(engine, config, commissions):
+def submission_guard(engine, config, commissions, storage=None):
     """실제 전송 직전 검사다. 이미 접수된 주문의 체결 확인에는 적용하지 않는다."""
     def check(intent, now):
         now = utc(now)
@@ -65,6 +89,8 @@ def submission_guard(engine, config, commissions):
             if position is None or intent.qty is None or intent.qty > position.qty:
                 raise CapabilityUnavailable('실제 관리 잔량을 초과하는 매도입니다.')
             return True
+        if storage is not None and not storage.permits(now):
+            raise CapabilityUnavailable(storage.reason)
         config.verify_entry(intent.symbol, now, amount=intent.amount)
         if not commissions.permits(now):
             raise CapabilityUnavailable('현재 계좌 수수료를 확인하지 못해 신규 매수를 보류합니다.')
@@ -101,8 +127,11 @@ async def prepare_execution(engine, market, activation):
                                     max_positions=engine.broker.settings.max_positions)
     transport.min_entry_to_exit_minutes = engine.broker.settings.min_entry_to_exit_minutes
     commissions = CommissionGate(engine, market)
+    storage = StorageGate()
 
     def entry_check(symbol, now):
+        if not storage.permits(now):
+            return False
         if not commissions.permits(now):
             return False
         if (not engine.broker.orders and not engine.broker.positions
@@ -119,8 +148,12 @@ async def prepare_execution(engine, market, activation):
 
     worker = LiveOrderWorker(engine.broker, transport,
         persist_callback=persist, poll_seconds=activation.config.order_poll_seconds,
-        before_poll=commissions.refresh, eligibility_verifier=entry_check,
-        submission_guard=submission_guard(engine, activation.config, commissions))
-    await worker.poll_once()
+        before_poll=commissions.poll, close_callback=commissions.aclose, eligibility_verifier=entry_check,
+        submission_guard=submission_guard(engine, activation.config, commissions, storage))
+    try:
+        await worker.poll_once()
+    except BaseException:
+        await worker.aclose()
+        raise
     engine.repo.set_control('live_strategy_started_at', datetime.now(timezone.utc).isoformat())
     return worker

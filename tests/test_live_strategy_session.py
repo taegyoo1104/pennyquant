@@ -1,4 +1,5 @@
 """실계좌 전략 연결·수수료 갱신·전송 직전 차단을 가짜 계좌로 검증한다."""
+import asyncio
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -219,3 +220,150 @@ async def test_sell_guard_does_not_depend_on_new_entry_permission_but_bounds_act
     guard = session.submission_guard(env.engine, env.config, gate)
     with pytest.raises(CapabilityUnavailable, match='잔량'):
         guard(sell(qty='1'), env.clock())
+
+
+@pytest.mark.parametrize('exit_reason', ['manual_market_sell', 'session_exit'])
+async def test_live_explicit_exit_creates_quantity_order_without_quote_feed(session_env, exit_reason):
+    env = session_env
+    worker = await session.prepare_execution(env.engine, env.market, env.activation)
+    try:
+        env.portfolio.submit_buy_with_quote(buy(), update_quote(env), env.clock())
+        await worker.poll_once()
+        env.market.fill('broker-1', qty='1')
+        await worker.poll_once()
+        env.engine.market.quotes.clear()
+        env.portfolio.quotes.clear()
+        if exit_reason == 'session_exit':
+            env.current[0] = NOW.replace(hour=19, minute=40)
+        else:
+            env.portfolio.exit_intents['AAPL'] = {
+                'reason': exit_reason, 'opened_at': env.portfolio.positions['AAPL'].opened_at.isoformat(),
+                'requested_at': env.clock().isoformat(), 'attempt': 0,
+            }
+        env.engine.tick(env.clock())
+        order = next(order for order in env.portfolio.get_open_orders() if order.intent.side == 'sell')
+        assert order.intent.qty == 1 and order.filled_qty == 0
+        assert order.expected_price_source == 'intent_reference'
+        assert order.intent.reason == exit_reason
+        await worker.poll_once()
+        assert env.market.posts[-1][1]['side'] == 'SELL'
+        assert env.market.posts[-1][1]['quantity'] == '1'
+        assert order.filled_qty == 0 and env.portfolio.positions['AAPL'].qty == 1
+    finally:
+        await worker.aclose()
+
+
+async def test_stale_low_quote_does_not_invent_live_stop_loss_signal(session_env):
+    env = session_env
+    worker = await session.prepare_execution(env.engine, env.market, env.activation)
+    try:
+        env.portfolio.submit_buy_with_quote(buy(), update_quote(env), env.clock())
+        await worker.poll_once()
+        env.market.fill('broker-1', qty='1')
+        await worker.poll_once()
+        env.engine.market.quotes['AAPL'] = quote(NOW - timedelta(seconds=11), price=1)
+        env.portfolio.quotes.clear()
+        env.engine.tick(env.clock())
+        assert not env.portfolio.exit_intents
+        assert not env.portfolio.get_open_orders()
+        assert len(env.market.posts) == 1
+    finally:
+        await worker.aclose()
+
+
+async def test_partial_exit_residual_is_requeued_without_restored_quote_feed(session_env):
+    env = session_env
+    worker = await session.prepare_execution(env.engine, env.market, env.activation)
+    try:
+        env.portfolio.submit_buy_with_quote(buy(), update_quote(env), env.clock())
+        await worker.poll_once()
+        env.market.fill('broker-1', qty='1')
+        await worker.poll_once()
+        env.portfolio.exit_intents['AAPL'] = {
+            'reason': 'manual_market_sell', 'opened_at': env.portfolio.positions['AAPL'].opened_at.isoformat(),
+            'requested_at': env.clock().isoformat(), 'attempt': 0,
+        }
+        env.engine.market.quotes.clear()
+        env.portfolio.quotes.clear()
+        await worker.poll_once()
+        first_exit = next(order for order in env.portfolio.get_open_orders() if order.intent.side == 'sell')
+        env.market.fill('broker-2', qty='.3', status='PARTIAL_FILLED')
+        await worker.poll_once()
+        assert env.portfolio.positions['AAPL'].qty == Decimal('.7')
+        env.portfolio.cancel_order(first_exit.client_id, env.clock(), reason='operator_cancel')
+        await worker.poll_once()
+        env.market.fill('broker-2', qty='.3', status='CANCELED')
+        await worker.poll_once()
+        remainder = next(order for order in env.portfolio.get_open_orders() if order.intent.side == 'sell')
+        assert remainder.client_id != first_exit.client_id
+        assert remainder.intent.qty == Decimal('.7') and remainder.filled_qty == 0
+        assert env.market.posts[-1][1]['quantity'] == '0.7'
+        env.market.fill('broker-3', qty='.7')
+        await worker.poll_once()
+        assert not env.portfolio.positions and not env.portfolio.exit_intents
+        assert sum(fill.qty for fill in env.portfolio.fills if fill.side == 'sell') == 1
+    finally:
+        await worker.aclose()
+
+
+async def test_slow_commission_request_never_blocks_fill_or_sell_and_closes_with_worker(session_env):
+    env = session_env
+    worker = await session.prepare_execution(env.engine, env.market, env.activation)
+    started, cancelled = asyncio.Event(), asyncio.Event()
+    original = env.market._get
+    fee_calls = []
+    async def slow_fee(path, **kwargs):
+        if path != '/api/v1/commissions':
+            return await original(path, **kwargs)
+        fee_calls.append(path)
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+    stop = asyncio.Event()
+    running = None
+    try:
+        env.portfolio.submit_buy_with_quote(buy(), update_quote(env), env.clock())
+        await worker.poll_once()
+        env.market.fill('broker-1', qty='1', fee='.05')
+        env.current[0] += timedelta(seconds=301)
+        env.market._get = slow_fee
+        await asyncio.wait_for(worker.poll_once(), timeout=1)
+        assert started.is_set() and not cancelled.is_set()
+        assert env.portfolio.positions['AAPL'].qty == 1
+        assert not env.engine.live_entry_check('AAPL', env.clock())
+        env.portfolio.submit_order(sell(now=env.clock()), env.clock())
+        await asyncio.wait_for(worker.poll_once(), timeout=1)
+        assert env.market.posts[-1][1]['side'] == 'SELL'
+        assert len(fee_calls) == 1
+        running = asyncio.create_task(worker.run(stop))
+        stop.set()
+        await asyncio.wait_for(running, timeout=1)
+        assert cancelled.is_set()
+    finally:
+        stop.set()
+        if running is not None:
+            await running
+        await worker.aclose()
+
+
+async def test_failed_execution_preparation_cancels_background_fee_request(session_env, monkeypatch):
+    env = session_env
+    cancelled = asyncio.Event()
+    original = env.market._get
+    async def slow_fee(path, **kwargs):
+        if path != '/api/v1/commissions':
+            return await original(path, **kwargs)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+    env.market._get = slow_fee
+    def failed_tick(now):
+        raise RuntimeError('모의 엔진 준비 오류')
+    monkeypatch.setattr(env.engine, 'tick', failed_tick)
+    with pytest.raises(RuntimeError, match='모의 엔진'):
+        await session.prepare_execution(env.engine, env.market, env.activation)
+    assert cancelled.is_set()
+    assert not env.market.posts

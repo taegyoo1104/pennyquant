@@ -256,8 +256,12 @@ class LivePortfolioBroker(PaperBroker):
         try:
             self._apply_confirmed(adapter, now)
         except BaseException:
-            self._restore(previous)
+            # _save()는 아래 바깥 트랜잭션에 참여하므로 실제 COMMIT은 반환 후
+            # 실패할 수 있다. 결과가 불명확한 장부를 같은 작업에서 다시 쓰지 않는다.
+            self.failed = True
+            self.armed = False
             self.ready = False
+            self._restore(previous)
             raise
 
     def _apply_confirmed(self, adapter, now):
@@ -276,7 +280,10 @@ class LivePortfolioBroker(PaperBroker):
                 fee_known = item.get('commission') is not None and item.get('tax') is not None
                 total_fee = (decimal(item['commission'], nonnegative=True) + decimal(item['tax'], nonnegative=True)
                              if fee_known else order.fee)
-                self._book_fee(order, total_fee - order.fee)
+                # 새 수량은 기존 매도분의 비용 배분을 바꿀 수 있지만, 수량·비용이
+                # 그대로인 과거 주문은 전체 체결 이력을 다시 순회할 필요가 없다.
+                if dq or total_fee != order.fee:
+                    self._book_fee(order, total_fee - order.fee)
                 order.fee = total_fee
                 order.fee_breakdown = {'commission': item.get('commission'), 'tax': item.get('tax')}
                 order._order_audit(create=True)['fees_final'] = fee_known
@@ -289,7 +296,7 @@ class LivePortfolioBroker(PaperBroker):
                 if item['status'] in TERMINAL:
                     self.cancel_requests.discard(cid)
                     if item['status'] == 'CANCELED':
-                        order.cancel_effective_at = aware(now)
+                        order.cancel_effective_at = order.cancel_effective_at or aware(now)
             self._save()
 
     def _book_quantity(self, order, qty, amount, timestamp):
@@ -376,7 +383,7 @@ class LivePortfolioBroker(PaperBroker):
 class LiveOrderWorker:
     """같은 이벤트 루프에서 분봉 수집과 별도로 주문 접수·체결·취소를 확인한다."""
     def __init__(self, portfolio, broker, *, eligibility_verifier=None, submission_guard=None,
-                 persist_callback=None, before_poll=None, poll_seconds=2, clock=None):
+                 persist_callback=None, before_poll=None, close_callback=None, poll_seconds=2, clock=None):
         if not broker.multi_strategy or broker.market.account_seq != portfolio.account_seq:
             raise ValueError('동일 계좌의 전략 전용 실주문 어댑터가 필요합니다.')
         if not 1 <= poll_seconds <= 60:
@@ -386,6 +393,7 @@ class LiveOrderWorker:
         self.submission_guard = submission_guard
         self.persist_callback = persist_callback
         self.before_poll = before_poll
+        self.close_callback = close_callback
         self.poll_seconds = poll_seconds
         self.clock = clock or portfolio.clock
         self.lock = asyncio.Lock()
@@ -396,9 +404,11 @@ class LiveOrderWorker:
             raise CapabilityUnavailable('실주문 비활성화 또는 취소 요청 상태입니다.')
         if (now - (order.submitted_at or order.intent.created_at)).total_seconds() >= p.settings.order_ttl_seconds:
             raise CapabilityUnavailable('대기 주문의 전송 유효 시간이 지났습니다.')
-        if not p.quote_is_fresh(p.quotes.get(order.intent.symbol), now):
-            raise CapabilityUnavailable('전송 직전의 최신 호가를 확인하지 못했습니다.')
         if order.intent.side == 'buy':
+            # 확정된 실계좌 수량 매도는 호가 수집 장애 때문에 막지 않는다.
+            # 매도 가능 수량·계좌·접수 시각은 실제 주문 어댑터가 다시 확인한다.
+            if not p.quote_is_fresh(p.quotes.get(order.intent.symbol), now):
+                raise CapabilityUnavailable('전송 직전의 최신 호가를 확인하지 못했습니다.')
             control = p.repo.get_control('trade_control_state') or {}
             if (not p.ready or p.halted or control.get('running') is not True or control.get('draining')
                     or control.get('mode') != 'live' or control.get('account_seq') != p.account_seq
@@ -426,6 +436,7 @@ class LiveOrderWorker:
                 p.account_cash = b.cash
                 p.armed = b.armed
                 p.blockers = list(b.state['halt_reasons'])
+                p.blockers.extend(b.entry_blockers)
                 if b.state.get('baseline'):
                     p.blockers.append('existing_account_holdings')
                 if b.owned_quantities() != {s: pos.qty for s, pos in p.positions.items()}:
@@ -443,7 +454,8 @@ class LiveOrderWorker:
                     self.persist_callback(now)
                 if not reconciled or not b.armed:
                     return False
-                if set(p.blockers) - {'actual_fees_pending', 'negative_strategy_cash'}:
+                if set(p.blockers) - {'actual_fees_pending', 'negative_strategy_cash',
+                                      'external_conditional_order', 'conditional_orders_unverified'}:
                     return False
                 for cid in sorted(p.cancel_requests):
                     order = p.orders[cid]
@@ -489,7 +501,20 @@ class LiveOrderWorker:
                     p._save()
                 raise
 
+    async def aclose(self):
+        try:
+            if self.close_callback is not None:
+                await self.close_callback()
+        finally:
+            await self.broker.close_entry_checks()
+
     async def run(self, stop_event):
+        try:
+            await self._run(stop_event)
+        finally:
+            await self.aclose()
+
+    async def _run(self, stop_event):
         while not stop_event.is_set():
             self.portfolio.wake_event.clear()
             try:
@@ -564,3 +589,4 @@ class LiveOrderWorker:
             p.ready = False
             p.armed = False
             b.armed = False
+            await self.aclose()

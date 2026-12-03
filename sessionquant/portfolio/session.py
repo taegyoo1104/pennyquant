@@ -105,8 +105,9 @@ class SessionExitManager:
                 continue
             quote = quotes.get(symbol)
             if quote is None or not self.broker.quote_is_fresh(quote, now):
-                self.broker._alert('exit_quote_unavailable', now, '청산에 필요한 최신 호가가 없습니다. 잔여 포지션을 유지합니다.', symbol)
-                continue
+                if getattr(self.broker, 'execution_mode', 'paper') != 'live':
+                    self.broker._alert('exit_quote_unavailable', now, '청산에 필요한 최신 호가가 없습니다. 잔여 포지션을 유지합니다.', symbol)
+                    continue
             order = self.manager._queue_exit(symbol, quote, now, reason)
             if order is not None:
                 orders.append(order)

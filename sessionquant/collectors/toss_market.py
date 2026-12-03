@@ -246,6 +246,17 @@ class TossMarketClient:
             params["cursor"] = cursor
         return await self._get("/api/v1/orders", params=params, account=True)
 
+    async def conditional_orders(self, status: str = "OPEN", *, cursor: str | None = None, limit: int = 100):
+        """토스 앱 등 다른 채널의 조건주문도 읽기 전용으로 확인한다."""
+        if status not in {"OPEN", "CLOSED"} or type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError('조건주문 상태 또는 조회 개수가 올바르지 않습니다.')
+        params = {"status": status, "limit": limit}
+        if cursor is not None:
+            if not isinstance(cursor,str) or not cursor:
+                raise ValueError('조건주문 다음 페이지 커서가 올바르지 않습니다.')
+            params['cursor'] = cursor
+        return await self._get('/api/v1/conditional-orders',params=params,account=True)
+
     async def market_calendar(self, date: str):
         return await self._get("/api/v1/market-calendar/US", params={"date": date})
 

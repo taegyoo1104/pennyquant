@@ -117,6 +117,7 @@ def test_preflight_cannot_forward_activation_and_run_requires_all_confirmation(l
     args = arguments()
     command = live.runtime_command(args, ['compose'], run_id='owner')
     assert command[-1] == '--no-dashboard'
+    assert command[command.index('--env') + 1] == 'SQ_LIVE_HEALTH_RUN_ID=owner'
     assert '--execute' not in command
     args.execute = True
     with pytest.raises(ValueError):
@@ -200,6 +201,7 @@ def manual_run(live, tmp_path, monkeypatch):
     monkeypatch.setattr(live.os, 'uname', lambda: SimpleNamespace(nodename='sessionquant-paper'))
     monkeypatch.setattr(live.os, 'umask', lambda _: None)
     monkeypatch.setattr(live.os, 'chown', lambda *args: None)
+    monkeypatch.setattr(live.os, 'fchown', lambda *args: None)
     monkeypatch.setattr(live.signal, 'signal', lambda *args: None)
     monkeypatch.setattr(live.shutil, 'disk_usage', lambda _: SimpleNamespace(free=8 * 1024 ** 3))
     monkeypatch.setattr(live, 'validate_environment', lambda: None)
@@ -227,6 +229,12 @@ def manual_run(live, tmp_path, monkeypatch):
             raise KeyboardInterrupt
         return SimpleNamespace(returncode=fixture['exit'])
     monkeypatch.setattr(live.subprocess, 'run', execute)
+
+    def popen(args, **kwargs):
+        result = execute(args, **kwargs)
+        return SimpleNamespace(wait=lambda **kw: result.returncode, poll=lambda: result.returncode)
+
+    monkeypatch.setattr(live.subprocess, 'Popen', popen)
 
     def stopped(run_id):
         assert fixture['lock']
@@ -267,6 +275,23 @@ def test_low_space_blocks_before_database_or_execution(live, manual_run, monkeyp
     assert not manual_run['review'].exists()
 
 
+def test_storage_latch_preserves_review_after_flat_successful_exit(live, manual_run, monkeypatch):
+    monkeypatch.setattr(live, 'supervise_runtime', lambda *args: (0, 'LOW_DISK_SPACE'))
+    with pytest.raises(ValueError, match='저장 공간 보호'):
+        live.main(manual_run['args'])
+    assert manual_run['review'].is_file()
+    assert not manual_run['lock']
+
+
+def test_database_initialization_rechecks_storage_before_starting_app(live, manual_run, monkeypatch):
+    problems = iter([None, 'LOW_DISK_SPACE'])
+    monkeypatch.setattr(live, 'storage_problem', lambda paths: next(problems))
+    with pytest.raises(ValueError, match='DB 준비 후'):
+        live.main(manual_run['args'])
+    assert len(manual_run['calls']) == 1 and 'up' in manual_run['calls'][0]
+    assert not manual_run['review'].exists()
+
+
 def test_image_is_pinned_locally_and_compose_ignores_remote_docker_host(live, monkeypatch):
     commands = []
     def run(args):
@@ -285,6 +310,10 @@ def test_backup_is_local_verified_and_failure_keeps_previous_backup(live, tmp_pa
     (tmp_path / 'backups').mkdir()
     previous = tmp_path / 'backups/previous.sql.gz'
     previous.write_bytes(b'keep')
+    # 압축·기존 백업 보존 검사는 실행 머신의 남은 공간에 의존하지 않는다.
+    # 부족 공간과 inode 경계는 별도 용량 검사에서 재현한다.
+    monkeypatch.setattr(live.os, 'statvfs', lambda _: SimpleNamespace(
+        f_bavail=8 * 1024 ** 3, f_frsize=1, f_files=10000, f_favail=9000))
     monkeypatch.setattr(live, 'run', lambda *a, **kw: 'live-db')
     process = SimpleNamespace(stdout=io.BytesIO(b'CREATE TABLE sample(id INT);\n'),
                               wait=lambda: exit_code, poll=lambda: exit_code)
@@ -317,6 +346,8 @@ def test_compose_is_private_manual_and_independent_of_paper():
     assert app['environment']['SQ_DASHBOARD_ACCESS'] == 'admin'
     assert app['environment']['SQ_MYSQL_PORT'] == '13306'
     assert app['environment']['SQ_ENVIRONMENT'] == 'LIVE_LOCAL'
+    assert app['environment']['SQ_LIVE_HEALTH_PATH'] == '/app/live-health/storage.json'
+    assert '/var/lib/sessionquant/live/health:/app/live-health:ro' in app['volumes']
     assert app['env_file'][0]['format'] == 'raw'
     assert app['command'][-1] == '--no-dashboard'
     assert '--execute' not in app['command']

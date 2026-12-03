@@ -22,6 +22,7 @@ from ..portfolio.models import decimal
 
 TERMINAL={'FILLED','CANCELED','REJECTED'}
 ACTIVE={'SUBMITTING','PENDING','PARTIAL_FILLED','PENDING_CANCEL'}
+CANCEL_ISSUES={'unknown_cancel','cancel_confirmation_rejected','cancel_confirmation_unresolved'}
 
 @dataclass(frozen=True)
 class FractionalRequest:
@@ -47,9 +48,11 @@ class FractionalRequest:
         object.__setattr__(self,name,value)
 
     def payload(self):
+        amount = format(self.amount.quantize(Decimal('0.01')),'f') if self.amount is not None else None
+        quantity = format(self.quantity.quantize(Decimal('0.000001')),'f').rstrip('0').rstrip('.') if self.quantity is not None else None
         return {'clientOrderId':self.client_order_id,'symbol':self.symbol,'side':self.side,
                 'orderType':'MARKET','timeInForce':'DAY',
-                **({'orderAmount':str(self.amount)} if self.amount is not None else {'quantity':str(self.quantity)})}
+                **({'orderAmount':amount} if amount is not None else {'quantity':quantity})}
 
 class FractionalLiveBroker:
     """실제 체결·수수료만 저장하며 시세로 체결을 생성하지 않는다."""
@@ -71,6 +74,21 @@ class FractionalLiveBroker:
             raise ValueError('실거래 장부의 계좌가 현재 선택한 계좌와 다릅니다.')
         for item in self.state['orders'].values():
             if item['status']=='SUBMITTING': item['status']='UNKNOWN'
+            # 이전 장부의 전역 취소 차단도 해당 주문의 확인 상태에 연결한다.
+            if item.get('cancel_requested') and not item.get('cancel_resolved') and not item.get('cancel_issue'):
+                if not item.get('cancel_id'):
+                    item['cancel_issue']='unknown_cancel'
+                elif item.get('cancel_status') in {'REJECTED','CANCEL_REJECTED'}:
+                    item['cancel_issue']='cancel_confirmation_rejected'
+                elif item.get('cancel_status')=='UNKNOWN':
+                    item['cancel_issue']='cancel_confirmation_unresolved'
+            if item.get('cancel_requested') and not item.get('cancel_resolved'):
+                prior=set(item.get('cancel_issues',[]))
+                if item.get('cancel_issue') in CANCEL_ISSUES:
+                    prior.add(item['cancel_issue'])
+                if 'cancel_issues' not in item:
+                    prior.update(set(self.state['halt_reasons']) & CANCEL_ISSUES)
+                item['cancel_issues']=sorted(prior)
         self.reconciled=False
         self.observed_at=None
         self.positions={}
@@ -78,9 +96,20 @@ class FractionalLiveBroker:
         self.cash=Decimal(0)
         self._final_cursor=0
         self._saved_strategy_state=None
+        self._conditional_task=None
+        self._conditional_checked_at=None
+        self._conditional_attempted_at=None
 
     @property
     def orders(self): return self.state['orders']
+
+    @property
+    def entry_blockers(self):
+        blockers=list(self.state.get('entry_blockers',[]))
+        if self.multi_strategy and (self._conditional_checked_at is None
+                or not 0 <= (self.clock()-self._conditional_checked_at).total_seconds() < 30):
+            return list(dict.fromkeys([*blockers,'conditional_orders_unverified']))
+        return blockers
 
     @contextmanager
     def _transaction(self):
@@ -99,6 +128,7 @@ class FractionalLiveBroker:
                 self.repo.set_control('live_adapter_status' if self.multi_strategy else 'broker_state',{'mode':'live','environment':'LIVE_LOCAL',
                     'live_orders_enabled':False,'activation':'invocation_only','reconciled':self.reconciled,
                     'halt_reasons':self.state['halt_reasons'],'observed_at':self.observed_at,
+                    'entry_blockers':self.entry_blockers,
                     'positions':{k:str(v) for k,v in self.positions.items()},'cash_buying_power':str(self.cash)})
                 if self.multi_strategy:
                     self._saved_strategy_state=deepcopy(self.state)
@@ -199,6 +229,8 @@ class FractionalLiveBroker:
 
     async def get_positions(self):
         raw=await self.market.holdings()
+        if not isinstance(raw,dict) or not isinstance(raw.get('items'),list):
+            raise DataQualityError('보유 종목 목록의 형식을 확인하지 못했습니다.')
         positions={}
         for row in raw['items']:
             symbol=row['symbol']; symbol_valid(symbol)
@@ -212,8 +244,98 @@ class FractionalLiveBroker:
 
     async def get_open_orders(self):
         result=await self.market.orders('OPEN')
-        if result.get('hasNext') is not False: raise DataQualityError('미체결 목록의 완전성 미확인')
+        if (not isinstance(result,dict) or result.get('hasNext') is not False
+                or not isinstance(result.get('orders'),list)
+                or any(not isinstance(row,dict) or not isinstance(row.get('orderId'),str)
+                       or not row['orderId'] for row in result['orders'])):
+            raise DataQualityError('미체결 목록의 형식·완전성 미확인')
         return result['orders']
+
+    async def _check_conditional_orders(self):
+        """외부 조건주문은 취소하지 않고 신규 매수만 막는다. 빈 목록만 확인 완료다."""
+        if not self.multi_strategy:
+            return
+        result_status='UNVERIFIED'
+        cursor=None
+        visited=set()
+        try:
+            for _ in range(5):
+                page=await self.market.conditional_orders('OPEN',cursor=cursor,limit=100)
+                if (not isinstance(page,dict) or not isinstance(page.get('conditionalOrders'),list)
+                        or type(page.get('hasNext')) is not bool):
+                    raise DataQualityError('조건주문 목록의 형식을 확인하지 못했습니다.')
+                rows=page['conditionalOrders']
+                if any(not isinstance(row,dict) or not isinstance(row.get('conditionalOrderId'),str)
+                       or not row['conditionalOrderId'] for row in rows):
+                    raise DataQualityError('조건주문 식별자를 확인하지 못했습니다.')
+                if rows:
+                    # 하나라도 있으면 더 많은 행을 읽지 않아도 신규 매수 보류가 확정된다.
+                    self.state['entry_blockers']=['external_conditional_order']
+                    result_status='PRESENT'
+                    break
+                if page['hasNext'] is False:
+                    if page.get('nextCursor') is not None:
+                        raise DataQualityError('조건주문 마지막 페이지가 일치하지 않습니다.')
+                    self.state['entry_blockers']=[]
+                    result_status='CLEAR'
+                    break
+                cursor=page.get('nextCursor')
+                if not isinstance(cursor,str) or not cursor or cursor in visited:
+                    raise DataQualityError('조건주문 다음 페이지를 확인하지 못했습니다.')
+                visited.add(cursor)
+        except Exception:
+            # 주문 자격 조회 실패는 보유량 대사가 끝난 위험 축소 매도를 막지 않는다.
+            pass
+        if result_status=='UNVERIFIED':
+            self.state['entry_blockers']=['conditional_orders_unverified']
+        self.state['conditional_orders_check']={'status':result_status,'checked_at':self.clock().isoformat()}
+        self._conditional_checked_at=self.clock()
+
+    async def refresh_entry_constraints(self,*,wait=False):
+        """신규 매수 자격 조회를 기다리는 동안 실제 체결·매도 확인을 멈추지 않는다."""
+        if not self.multi_strategy:
+            return
+        if self._conditional_task is not None and self._conditional_task.done():
+            await self._conditional_task
+            self._conditional_task=None
+        now=self.clock()
+        due=(self._conditional_attempted_at is None
+             or not 0 <= (now-self._conditional_attempted_at).total_seconds() < 15)
+        if self._conditional_task is None and due:
+            self._conditional_attempted_at=now
+            self._conditional_task=asyncio.create_task(self._bounded_conditional_check())
+        if self._conditional_task is not None:
+            if wait:
+                await self._conditional_task
+                self._conditional_task=None
+            else:
+                # 즉시 끝나는 조회 결과만 반영하고 느린 네트워크 작업은 다음 순회에 확인한다.
+                await asyncio.sleep(0)
+
+    async def _bounded_conditional_check(self):
+        try:
+            async with asyncio.timeout(10):
+                await self._check_conditional_orders()
+        except TimeoutError:
+            self.state['entry_blockers']=['conditional_orders_unverified']
+            self.state['conditional_orders_check']={'status':'UNVERIFIED','checked_at':self.clock().isoformat()}
+            self._conditional_checked_at=None
+
+    async def close_entry_checks(self):
+        task=self._conditional_task
+        self._conditional_task=None
+        if task is not None:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+
+    def _record_cancel_issue(self,item,reason):
+        issues=set(item.get('cancel_issues',[]))
+        if item.get('cancel_issue') in CANCEL_ISSUES:
+            issues.add(item['cancel_issue'])
+        issues.add(reason)
+        item['cancel_issue']=reason
+        item['cancel_issues']=sorted(issues)
 
     async def reconcile(self):
         """주문 전송과 대사를 같은 잠금으로 직렬화한다."""
@@ -234,11 +356,32 @@ class FractionalLiveBroker:
                 raise DataQualityError('취소 작업 상세를 확인하지 못했습니다.')
             item['cancel_status']=raw['status']
             if raw['status'] in {'REJECTED','CANCEL_REJECTED'}:
+                self._record_cancel_issue(item,'cancel_confirmation_rejected')
                 self._block('cancel_confirmation_rejected')
         except (httpx.HTTPError,DataQualityError,ValueError,KeyError,TypeError):
             item['cancel_status']='UNKNOWN'
+            self._record_cancel_issue(item,'cancel_confirmation_unresolved')
             self._block('cancel_confirmation_unresolved')
         self._save()
+
+    def _resolve_confirmed_cancellations(self):
+        """원주문 종료와 실제 보유량 대사가 끝난 취소 불확실성만 해제한다."""
+        if not self.multi_strategy:
+            return
+        def issues(item):
+            return ({item.get('cancel_issue')} | set(item.get('cancel_issues',[]))) & CANCEL_ISSUES
+        tracked=set().union(*(issues(item) for item in self.orders.values()))
+        for item in self.orders.values():
+            if (issues(item) and item.get('order_id')
+                    and item['status'] in TERMINAL):
+                item.pop('cancel_issue',None)
+                item['cancel_issues']=[]
+                item['cancel_resolved']=True
+                item['cancel_resolution_status']=item['status']
+        unresolved=set().union(*(issues(item) for item in self.orders.values()))
+        for reason in tracked - unresolved:
+            if reason in self.state['halt_reasons']:
+                self.state['halt_reasons'].remove(reason)
 
     async def _reconcile(self):
         """기존 외부 보유는 고정 기준으로 보존하며 전략 체결분만 더한다."""
@@ -259,6 +402,7 @@ class FractionalLiveBroker:
             if item.get('order_id') and (not self.multi_strategy or not final or cid==audit_final): await self.get_order(cid)
             await self._check_cancel(item)
             if item.get('cancel_requested') and not item.get('cancel_id') and item['status'] not in TERMINAL:
+                self._record_cancel_issue(item,'unknown_cancel')
                 self._block('unknown_cancel'); self._save()
                 if not self.multi_strategy: return False
         positions=await self.get_positions()
@@ -277,12 +421,16 @@ class FractionalLiveBroker:
                 symbol=item['request']['symbol']
                 expected[symbol]=expected.get(symbol,Decimal(0))-decimal(item.get('filled_quantity','0'))
         for s,q in self.owned_quantities().items(): expected[s]=expected.get(s,Decimal(0))+q
-        if {s:q for s,q in expected.items() if q}!=positions:
+        holdings_match={s:q for s,q in expected.items() if q}==positions
+        if not holdings_match:
             self._block('holdings_mismatch')
         elif self.multi_strategy and 'holdings_mismatch' in self.state['halt_reasons']:
             # 주문 상세 조회 뒤 보유 조회 전에 체결될 수 있다. 이후 완전한 대사가
             # 일치한 경우에만 이 원인을 해제하고 불명확한 주문·취소 차단은 보존한다.
             self.state['halt_reasons'].remove('holdings_mismatch')
+        if holdings_match:
+            self._resolve_confirmed_cancellations()
+        await self.refresh_entry_constraints()
         await self.get_available_cash()
         self.observed_at=self.clock().isoformat()
         self.reconciled=not self.state['halt_reasons']
@@ -303,13 +451,15 @@ class FractionalLiveBroker:
             raise CapabilityUnavailable('소수점 주문 접수 시간이 아닙니다.')
         if not for_exit and self.repo.get_control('manual_halt',False) is True:
             raise CapabilityUnavailable('사용자 거래 중단 상태입니다.')
+        if not for_exit and self.entry_blockers:
+            raise CapabilityUnavailable('조건주문 확인이 신규 매수를 허용하지 않습니다: '+', '.join(self.entry_blockers))
 
     def _check_dashboard_buy_gate(self,symbol):
         gate=self.repo.get_control('trade_control_state')
         if not gate: return
         if not gate.get('running') or gate.get('draining'):
             raise CapabilityUnavailable('대시보드에서 신규 매수가 중단되어 있습니다.')
-        for row in self.repo.recent('order_intents',10000):
+        for row in self.repo.pending_dashboard_commands(self.clock()):
             if (row.get('kind')=='dashboard_command' and row.get('status')=='pending'
                     and row.get('run_id')==gate['run_id'] and row.get('account_seq')==gate.get('account_seq')
                     and (row.get('action')=='stop_all' or (row.get('action')=='sell_symbol' and row.get('symbol')==symbol))):
@@ -397,12 +547,18 @@ class FractionalLiveBroker:
             if not item.get('order_id'): raise CapabilityUnavailable('접수 ID 없는 주문은 자동 취소하지 않습니다.')
             token=await self.market.access_token(); await self.market.limiter.wait()
             self._require_write(for_exit=True,cancellation=True)
-            item['cancel_requested']=True; self._save(); self.reconciled=False
+            item['cancel_requested']=True
+            self._record_cancel_issue(item,'unknown_cancel')
+            self._save(); self.reconciled=False
             try:
                 response=await self.market.client.post(BASE_URL+'/api/v1/orders/'+item['order_id']+'/cancel',json={},
                     headers={'Authorization':'Bearer '+token,'X-Tossinvest-Account':str(self.market.account_seq)})
                 response.raise_for_status(); cancel_id=response.json()['result']['orderId']
-                if not isinstance(cancel_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}',cancel_id): raise ValueError('취소 응답 오류')
+                if (not isinstance(cancel_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}',cancel_id)
+                        or cancel_id in {row.get('order_id') for row in self.orders.values()}):
+                    raise ValueError('취소 응답 오류: 원주문과 다른 새 작업 식별자가 필요합니다.')
+                item.pop('cancel_issue',None)
+                item['cancel_issues']=[]
                 item.update(status='PENDING_CANCEL',cancel_id=cancel_id); self._save(); return dict(item)
             except BaseException:
                 self._block('unknown_cancel')

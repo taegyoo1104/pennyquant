@@ -62,6 +62,9 @@ class FakeExecutionMarket:
         return {'orders': [{'orderId': oid} for oid, row in self.details.items()
                            if row['status'] not in {'FILLED', 'CANCELED', 'REJECTED'}], 'hasNext': False}
 
+    async def conditional_orders(self, status, *, cursor=None, limit=100):
+        return {'conditionalOrders': [], 'hasNext': False, 'nextCursor': None}
+
     async def _get(self, path, **kwargs):
         self.gets.append(path)
         if path == '/api/v1/buying-power':
@@ -265,6 +268,52 @@ async def test_pending_order_cancel_is_allowed_after_new_order_cutoff(live_setup
     assert env.portfolio.orders['buy-1'].status == 'cancel_pending'
     assert env.portfolio.reserved_cash >= Decimal('20')
     assert len([path for path, _ in env.market.posts if path.endswith('/cancel')]) == 1
+
+
+@pytest.mark.parametrize('quote_state', ['missing', 'stale'])
+async def test_confirmed_live_sell_intent_does_not_depend_on_quote_feed(live_setup, quote_state):
+    env = live_setup
+    await submit_buy(env)
+    env.market.fill('broker-1', qty='1')
+    await env.worker.poll_once()
+    if quote_state == 'missing':
+        env.portfolio.quotes.clear()
+    else:
+        env.current[0] += timedelta(seconds=11)
+    env.portfolio.submit_order(sell(now=env.clock()), env.clock())
+    await env.worker.poll_once()
+    assert len(env.market.posts) == 2
+    assert env.market.posts[-1][1]['side'] == 'SELL'
+    assert env.market.posts[-1][1]['quantity'] == '1'
+    assert env.portfolio.orders['sell-1'].filled_qty == 0
+
+
+@pytest.mark.parametrize('quote_state', ['missing', 'stale'])
+async def test_live_buy_still_requires_fresh_quote_at_submission(live_setup, quote_state):
+    env = live_setup
+    await env.worker.poll_once()
+    env.portfolio.submit_buy_with_quote(buy(), quote(), NOW)
+    if quote_state == 'missing':
+        env.portfolio.quotes.clear()
+    else:
+        env.current[0] += timedelta(seconds=11)
+    await env.worker.poll_once()
+    assert env.market.posts == []
+    assert env.portfolio.orders['buy-1'].filled_qty == 0
+
+
+async def test_quote_independent_live_sell_still_respects_broker_order_deadline(live_setup):
+    env = live_setup
+    await submit_buy(env)
+    env.market.fill('broker-1', qty='1')
+    await env.worker.poll_once()
+    env.portfolio.quotes.clear()
+    env.current[0] = NOW.replace(hour=20)
+    order = env.portfolio.submit_order(sell(now=env.clock()), env.clock())
+    await env.worker.poll_once()
+    assert len(env.market.posts) == 1
+    assert env.portfolio.positions['AAPL'].qty == 1
+    assert order.rejection_reason == 'outside_fractional_order_window'
 
 
 async def test_cancel_ack_keeps_sell_residual_and_late_fill_is_applied(live_setup):

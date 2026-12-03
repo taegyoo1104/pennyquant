@@ -54,13 +54,22 @@ def enqueue(repo,action,*,run_id,account_seq=None,symbol=None,now=None,command_i
     return value
 
 
+def command_is_pending(item, now):
+    """만료된 원장 행은 화면·중복 검사에서 진행 중 요청으로 취급하지 않는다."""
+    try:
+        return (item.get('kind') == 'dashboard_command' and item.get('status') == 'pending'
+            and item.get('action') in ACTIONS
+            and 0 <= (utc(now) - utc(item['requested_at'])).total_seconds() <= 60)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def pending(repo,state,now):
     result=[]
-    for item in repo.recent('order_intents',10000):
-        if item.get('kind')!='dashboard_command' or item.get('status')!='pending': continue
+    for item in repo.pending_dashboard_commands(now):
         try:
             valid=(item.get('run_id')==state['run_id'] and item.get('account_seq')==state['account_seq']
-                and item.get('action') in ACTIONS and 0<=(now-utc(item['requested_at'])).total_seconds()<=60)
+                and command_is_pending(item, now))
         except (KeyError,TypeError,ValueError): valid=False
         if not valid:
             repo.record('order_intents',{**item,'status':'expired','message':'만료되었거나 이전 실행의 요청입니다.'})
@@ -118,9 +127,10 @@ def request_command(repo,action,*,run_id,environment,symbol=None,now=None):
             raise ValueError('실계좌 실행과 저장된 장부의 계좌가 다릅니다.')
         if action=='start' and not can_start(state):
             raise ValueError('현재 엔진 상태에서 시작할 수 없습니다.')
-        for row in repo.recent('order_intents',10000):
-            if (row.get('kind')=='dashboard_command' and row.get('run_id')==run_id
-                and row.get('status')=='pending' and row.get('action')==action and row.get('symbol')==symbol):
+        for row in repo.pending_dashboard_commands(now):
+            if (command_is_pending(row, now) and row.get('run_id')==run_id
+                and row.get('account_seq')==state.get('account_seq')
+                and row.get('action')==action and row.get('symbol')==symbol):
                 result.append(row);return state
         if action=='sell_symbol':
             from .portfolio.models import decimal
@@ -193,7 +203,8 @@ def render_controls(repo,*,positions,now=None,environment=None,readonly=False,co
     run=state['run_id']
     requests=[r for r in repo.recent('order_intents',200) if r.get('kind')=='dashboard_command' and r.get('run_id')==run]
     selling=set((ledger.get('broker') or {}).get('exit_intents') or {})
-    unresolved=[r for r in requests if r.get('status')=='pending']
+    unresolved=[r for r in repo.pending_dashboard_commands(now) if command_is_pending(r, now)
+        and r.get('run_id')==run and r.get('account_seq')==state.get('account_seq')]
     def submit(action,symbol=None):
         try:
             request_command(repo,action,run_id=run,environment=environment,symbol=symbol,now=now)
@@ -227,7 +238,7 @@ def render_controls(repo,*,positions,now=None,environment=None,readonly=False,co
             st.caption(label(environment)+' · 시장가 위험/미체결 수량은 엔진에서 다시 확인합니다.')
             confirm=st.checkbox(f'{sell_label}를 확인합니다.',key='confirm-sell-'+symbol+'-'+run)
             if expected=='live':st.caption('증권사가 확인한 전략 관리 수량만 매도 요청합니다. 체결 전까지 보유 수량은 남습니다.')
-            if st.button(sell_label,key='sell-'+symbol,disabled=not active or (expected=='live' and not live_strategy) or not positive or not confirm or symbol in selling or any(r.get('symbol')==symbol and r.get('status')=='pending' for r in requests)):
+            if st.button(sell_label,key='sell-'+symbol,disabled=not active or (expected=='live' and not live_strategy) or not positive or not confirm or symbol in selling or any(r.get('symbol')==symbol for r in unresolved)):
                 submit('sell_symbol',symbol)
     if not compact:
         st.caption('주문 처리와 남은 수량은 매매 내역에서 확인하세요.')

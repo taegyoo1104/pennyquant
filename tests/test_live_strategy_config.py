@@ -37,7 +37,8 @@ def live_yaml(tmp_path):
 
 @pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch):
-    for name in ('SQ_DB_NAMESPACE', 'PQ_DB_NAMESPACE', 'SQ_DB_BACKEND', 'PQ_DB_BACKEND'):
+    for name in ('SQ_DB_NAMESPACE', 'PQ_DB_NAMESPACE', 'SQ_DB_BACKEND', 'PQ_DB_BACKEND',
+                 'SQ_LIVE_HEALTH_PATH', 'SQ_LIVE_HEALTH_RUN_ID'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('SQ_ENVIRONMENT', 'PAPER_LOCAL')
 
@@ -199,6 +200,10 @@ class ReadonlyMarket:
         self.calls.append('orders:' + status)
         return {'orders': [], 'hasNext': False}
 
+    async def conditional_orders(self, status, *, cursor=None, limit=100):
+        self.calls.append('conditional_orders:' + status)
+        return {'conditionalOrders': [], 'hasNext': False, 'nextCursor': None}
+
     async def _get(self, path, **kwargs):
         self.calls.append(path)
         if path == '/api/v1/commissions':
@@ -223,17 +228,32 @@ async def test_default_preflight_reads_account_and_never_creates_orders(live_yam
     assert report['live_orders_enabled'] is False
     assert report['actual_order_permissions_verified'] is False
     assert report['symbol_configuration_status'] == 'CONFIGURED'
+    assert report['storage_supervised'] is False and report['storage_ready'] is None
     assert report['cash_buying_power'] == '100'
     assert report['commission_verified'] is True
     assert report['commission_rate_estimate'] == '0.001'
     assert report['commission_error'] is None
     assert report['commission_checked_day'] is not None
     assert market.closed
-    assert set(market.calls) == {'accounts', 'holdings', 'orders:OPEN', '/api/v1/buying-power', '/api/v1/commissions'}
+    assert set(market.calls) == {'accounts', 'holdings', 'orders:OPEN', 'conditional_orders:OPEN',
+                                 '/api/v1/buying-power', '/api/v1/commissions'}
     with closing(Repository(tmp_path / 'strategy-live.db', backend='sqlite')) as repo:
         assert repo.all('orders') == [] and repo.all('executions') == []
         assert repo.get_control(runtime.PREFLIGHT) == report
         assert repo.get_control(runtime.IDENTITY)['account_seq'] == 7
+
+
+async def test_gcp_preflight_reports_missing_storage_supervision(live_yaml, monkeypatch, tmp_path):
+    monkeypatch.setenv('SQ_LIVE_HEALTH_PATH', str(tmp_path / 'missing-health.json'))
+    monkeypatch.setenv('SQ_LIVE_HEALTH_RUN_ID', 'current-host-run')
+    market = ReadonlyMarket()
+    monkeypatch.setattr(runtime, 'TossMarketClient', lambda: market)
+    monkeypatch.setattr(runtime, 'Repository', lambda path, backend: Repository(path, backend='sqlite'))
+    monkeypatch.setattr(runtime, 'account_lease', lambda *args: nullcontext())
+    report = await runtime.live_strategy(live_yaml())
+    assert report['storage_supervised'] is True and report['storage_ready'] is False
+    assert any('저장 공간' in reason for reason in report['buy_blockers'])
+    assert report['live_orders_enabled'] is False and market.closed
 
 
 async def test_empty_symbol_preflight_reports_blocker_without_submitting(live_yaml, monkeypatch, tmp_path):

@@ -31,9 +31,11 @@ services:
       SQ_MYSQL_HOST: 127.0.0.1
       SQ_MYSQL_PORT: "13306"
       SQ_DASHBOARD_ACCESS: admin
+      SQ_LIVE_HEALTH_PATH: /app/live-health/storage.json
     volumes:
       - /etc/sessionquant/live:/app/live-config:ro
       - /var/lib/sessionquant/live/state:/app/data
+      - /var/lib/sessionquant/live/health:/app/live-health:ro
     command: ["python", "-m", "sessionquant", "live-strategy", "--config", "/app/live-config/strategy.yaml", "--no-dashboard"]
     depends_on:
       live-db: {condition: service_healthy}
