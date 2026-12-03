@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import subprocess
+from urllib.parse import urlsplit
 
 
 def verify_shared_runtime(*, allow_admin=False):
@@ -22,15 +23,25 @@ assert os.environ.get('STREAMLIT_SERVER_ENABLE_CORS') == 'true'
                     'exec', '-T', 'app', 'python', '-c', code], check=True, stdout=subprocess.DEVNULL)
 
 
+def _target_port(target):
+    return urlsplit(target if '://' in target or target.startswith('//') else f'//{target}').port
+
+
 def validate(config, *, ready=False, shared=False):
     funnel = config.get('AllowFunnel') or {}
     web = config.get('Web') or {}
+    tcp = config.get('TCP') or {}
     for address, enabled in funnel.items():
         if not enabled:
             continue
         if address.endswith(':443'):
             raise ValueError('443 관리자 주소에 Funnel이 켜져 있습니다. 공개를 해제한 뒤 다시 설정하세요.')
+        forward = tcp.get(address.rsplit(':', 1)[-1], {}).get('TCPForward', '')
+        if _target_port(forward) == 8503:
+            raise ValueError('실거래 관리자 포트를 공개하는 Funnel 경로가 있습니다.')
         for handler in (web.get(address, {}).get('Handlers') or {}).values():
+            if _target_port(handler.get('Proxy', '')) == 8503:
+                raise ValueError('실거래 관리자 포트를 공개하는 Funnel 경로가 있습니다.')
             if '8501' in handler.get('Proxy', '') and not (
                     shared and address.endswith(':8443') and handler.get('Proxy') in {
                         'http://127.0.0.1:8501', 'http://127.0.0.1:8501/'}):

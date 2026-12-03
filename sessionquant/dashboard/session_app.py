@@ -678,6 +678,9 @@ def main() -> None:
     with st.sidebar:
         render_login()
     if not can_browse():
+        if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL':
+            st.info('실계좌 화면은 관리자 로그인 후 확인할 수 있습니다.')
+            return
         from sessionquant.dashboard.public_view import render_public
         render_public(Path(args.db))
         return

@@ -195,7 +195,8 @@ render_account_overview(data, build_view(data), {str(tmp_path/'missing.db')!r})
     assert not any('123456789' in row.value for group in (app.caption, app.markdown, app.info) for row in group)
 
 
-def test_live_login_caption_and_unauthenticated_page_do_not_read_or_label_paper(monkeypatch):
+@pytest.mark.parametrize('entrypoint', ['render_dashboard', 'main'])
+def test_live_login_caption_and_unauthenticated_page_do_not_read_or_label_paper(monkeypatch, entrypoint):
     from sessionquant.dashboard import access, shared_read, public_view
     monkeypatch.setenv('SQ_ENVIRONMENT', 'LIVE_LOCAL')
     monkeypatch.setenv('SQ_DASHBOARD_ACCESS', 'admin')
@@ -204,12 +205,16 @@ def test_live_login_caption_and_unauthenticated_page_do_not_read_or_label_paper(
         pytest.fail('로그인 전에 실계좌 장부를 조회하면 안 됩니다.')
     monkeypatch.setattr(shared_read, 'read_page', forbidden)
     monkeypatch.setattr(public_view, 'snapshot', forbidden)
-    app = AppTest.from_string('''
+    source = '''
 from sessionquant.dashboard.access import render_login
 from sessionquant.dashboard.session_app import render_dashboard
 render_login()
 render_dashboard('not-used.db')
-''').run(timeout=15)
+''' if entrypoint == 'render_dashboard' else '''
+from sessionquant.dashboard.session_app import main
+main()
+'''
+    app = AppTest.from_string(source).run(timeout=15)
     assert not app.exception
     assert any('실계좌 관리' in row.value for row in app.caption)
     assert any('관리자 로그인 후' in row.value for row in app.info)
