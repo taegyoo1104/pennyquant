@@ -44,12 +44,12 @@ class LiveStrategyConfig:
     def settings(self):
         return PortfolioSettings(**self.base.portfolio)
 
-    def entry_blockers(self, symbol: str, now: datetime, *, amount=None) -> list[str]:
-        """계좌 자격의 유효기간은 신규 매수에만 적용하며 잔량 청산을 막지 않는다."""
+    def configuration_blockers(self, now: datetime, *, amount=None) -> list[str]:
+        """확인 목록이 비어 있으면 준비 완료로 취급하지 않는다."""
         now = utc(now)
         issues = []
-        if symbol not in self.allowed_symbols:
-            issues.append('실계좌 주문 허용 종목이 아님')
+        if not self.allowed_symbols:
+            issues.append('계좌별 소수점 주문 자격을 확인한 종목 목록 미설정')
         if self.minimum_amount is None:
             issues.append('계좌 최소 주문 금액 미확인')
         elif amount is not None and decimal(amount, positive=True) < self.minimum_amount:
@@ -66,6 +66,13 @@ class LiveStrategyConfig:
             issues.append('허용 종목의 계좌별 소수점 지원·주문 조건 확인 근거 필요')
         return issues
 
+    def entry_blockers(self, symbol: str, now: datetime, *, amount=None) -> list[str]:
+        """기존 집중 종목 중 자격을 확인한 종목만 매수하며 잔량 청산은 막지 않는다."""
+        issues = self.configuration_blockers(now, amount=amount)
+        if self.allowed_symbols and symbol not in self.allowed_symbols:
+            issues.append('실계좌 주문 허용 종목이 아님')
+        return issues
+
     def verify_entry(self, symbol: str, now: datetime, *, amount=None) -> bool:
         issues = self.entry_blockers(symbol, now, amount=amount)
         if issues:
@@ -74,8 +81,9 @@ class LiveStrategyConfig:
 
     def validate_activation(self, now: datetime) -> None:
         """운영자가 신규 진입 준비 여부를 점검할 때 사용하는 자격 검사다."""
-        for symbol in self.allowed_symbols:
-            self.verify_entry(symbol, now)
+        issues = self.configuration_blockers(now)
+        if issues:
+            raise CapabilityUnavailable(' / '.join(issues))
 
 
 def _relative_path(folder: Path, value, label: str) -> Path:
@@ -100,9 +108,9 @@ def load_live_strategy_config(path: str | Path) -> LiveStrategyConfig:
     if db_path == base.db_path.resolve() or 'live' not in db_path.stem.lower() or 'paper' in db_path.stem.lower():
         raise ValueError('모의 장부와 다른 live 전용 DB 경로를 지정하세요.')
     symbols = payload['allowed_symbols']
-    if (not isinstance(symbols, list) or not 1 <= len(symbols) <= 10
+    if (not isinstance(symbols, list) or len(symbols) > 50
             or any(not isinstance(symbol, str) for symbol in symbols) or len(set(symbols)) != len(symbols)):
-        raise ValueError('실계좌 허용 종목은 중복 없는 1~10개 목록이어야 합니다.')
+        raise ValueError('실계좌 확인 종목은 중복 없는 최대 50개 목록이어야 합니다. 빈 목록은 미설정 상태입니다.')
     for symbol in symbols:
         symbol_valid(symbol)
     minimum = payload['minimum_amount']

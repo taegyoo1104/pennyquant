@@ -103,10 +103,11 @@ def test_setup_only_creates_private_files_and_never_overwrites(live, tmp_path, m
     assert verify_password('관리자암호' * 4, app['SQ_DASHBOARD_ADMIN_HASH'])
     config = yaml.safe_load((tmp_path / 'live/strategy.yaml').read_text())
     assert config['minimum_amount'] is None
-    assert config['allowed_symbols'] == ['AAPL']
+    assert config['allowed_symbols'] == []
     assert config['base_config'].startswith('/app/config/')
     output = capsys.readouterr().out
     assert 'client-secret' not in output and 'scrypt$' not in output
+    assert '최대 50개' in output and '미설정 상태' in output
     with pytest.raises(ValueError, match='이미'):
         live.setup(tmp_path)
     command.assert_not_called()

@@ -113,8 +113,7 @@ async def preflight(config: LiveStrategyConfig):
                                          max_positions=config.settings.max_positions)
             reconciled = await broker.reconcile()
             now = datetime.now(timezone.utc)
-            blockers = list(dict.fromkeys(reason for symbol in config.allowed_symbols
-                for reason in config.entry_blockers(symbol, now)))
+            blockers = config.configuration_blockers(now)
             commission_rate = None
             commission_error = None
             try:
@@ -140,6 +139,7 @@ async def preflight(config: LiveStrategyConfig):
                       'reconciled': reconciled, 'cash_buying_power': str(broker.cash),
                       'allocated_cash': str(config.settings.initial_cash),
                       'allowed_symbols': list(config.allowed_symbols),
+                      'symbol_configuration_status': 'CONFIGURED' if config.allowed_symbols else 'UNCONFIGURED',
                       'managed_positions': {symbol: str(qty) for symbol, qty in broker.owned_quantities().items()},
                       'buy_blockers': blockers, 'order_poll_seconds': config.order_poll_seconds}
             repo.set_control(PREFLIGHT, report)

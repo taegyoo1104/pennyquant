@@ -81,8 +81,49 @@ def test_allowlist_and_minimum_are_enforced_at_each_entry(live_yaml):
         config.verify_entry('AAPL', NOW, amount='.99')
 
 
+def test_multiple_verified_symbols_keep_existing_focus_and_risk_limits(live_yaml):
+    symbols = ['MSFT', 'NVDA', 'AMD', 'TSLA', 'MU', 'GOOG', 'AMZN', 'META', 'AVGO', 'TSM', 'JPM']
+    config = load_live_strategy_config(live_yaml(allowed_symbols=symbols,
+        eligibility_evidence='본인 계좌에서 목록 전체 종목의 소수점 거래 지원과 최소 금액 확인'))
+    assert all(config.verify_entry(symbol, NOW, amount='20') for symbol in symbols)
+    config.validate_activation(NOW)
+    assert config.focus_size == config.base.focus_size == 10
+    assert config.settings.max_positions == 3 and config.settings.initial_cash == Decimal('100')
+    with pytest.raises(CapabilityUnavailable, match='허용 종목'):
+        config.verify_entry('AAPL', NOW, amount='20')
+    with pytest.raises(CapabilityUnavailable, match='30분'):
+        config.verify_entry('MSFT', NOW + timedelta(minutes=31), amount='20')
+
+
+def test_verified_symbol_pool_has_explicit_fifty_symbol_cap(live_yaml):
+    symbols = [f'SYM{index:02d}' for index in range(50)]
+    config = load_live_strategy_config(live_yaml(allowed_symbols=symbols))
+    assert len(config.allowed_symbols) == 50
+    assert config.verify_entry(symbols[-1], NOW, amount='20')
+    with pytest.raises(ValueError, match='50개'):
+        load_live_strategy_config(live_yaml(allowed_symbols=[*symbols, 'EXTRA']))
+
+
+def test_empty_verified_list_is_unconfigured_even_with_other_valid_proofs(live_yaml):
+    config = load_live_strategy_config(live_yaml(allowed_symbols=[]))
+    assert config.allowed_symbols == ()
+    assert len(config.configuration_blockers(NOW)) == 1
+    with pytest.raises(CapabilityUnavailable, match='목록 미설정'):
+        config.validate_activation(NOW)
+    for symbol in ('AAPL', 'MSFT'):
+        with pytest.raises(CapabilityUnavailable, match='목록 미설정'):
+            config.verify_entry(symbol, NOW, amount='20')
+
+
+def test_example_does_not_assume_any_symbol_is_account_eligible():
+    config = load_live_strategy_config(ROOT / 'config/sessionquant.live-pullback.example.yaml')
+    assert not config.allowed_symbols
+    with pytest.raises(CapabilityUnavailable, match='목록 미설정'):
+        config.validate_activation(NOW)
+
+
 @pytest.mark.parametrize('changes', [
-    {'allowed_symbols': []}, {'allowed_symbols': ['AAPL', 'AAPL']},
+    {'allowed_symbols': 'focus'}, {'allowed_symbols': ['AAPL', 'AAPL']},
     {'allowed_symbols': [{}]}, {'allowed_symbols': ['bad symbol']},
     {'poll_seconds': 1}, {'poll_seconds': True}, {'poll_seconds': float('inf')},
     {'minimum_amount': 'NaN'}, {'db_path': str(BASE.parent.parent / 'data/sessionquant-paper.db')},
@@ -181,6 +222,7 @@ async def test_default_preflight_reads_account_and_never_creates_orders(live_yam
     assert report['account_verified'] and report['reconciled']
     assert report['live_orders_enabled'] is False
     assert report['actual_order_permissions_verified'] is False
+    assert report['symbol_configuration_status'] == 'CONFIGURED'
     assert report['cash_buying_power'] == '100'
     assert report['commission_verified'] is True
     assert report['commission_rate_estimate'] == '0.001'
@@ -192,6 +234,22 @@ async def test_default_preflight_reads_account_and_never_creates_orders(live_yam
         assert repo.all('orders') == [] and repo.all('executions') == []
         assert repo.get_control(runtime.PREFLIGHT) == report
         assert repo.get_control(runtime.IDENTITY)['account_seq'] == 7
+
+
+async def test_empty_symbol_preflight_reports_blocker_without_submitting(live_yaml, monkeypatch, tmp_path):
+    market = ReadonlyMarket()
+    monkeypatch.setattr(runtime, 'TossMarketClient', lambda: market)
+    monkeypatch.setattr(runtime, 'Repository', lambda path, backend: Repository(path, backend='sqlite'))
+    monkeypatch.setattr(runtime, 'account_lease', lambda *args: nullcontext())
+    report = await runtime.live_strategy(live_yaml(allowed_symbols=[],
+        eligibility_checked_at=datetime.now(timezone.utc).isoformat()))
+    assert report['account_verified'] and report['reconciled'] and report['commission_verified']
+    assert report['allowed_symbols'] == []
+    assert report['symbol_configuration_status'] == 'UNCONFIGURED'
+    assert report['buy_blockers'] == ['계좌별 소수점 주문 자격을 확인한 종목 목록 미설정']
+    assert report['live_orders_enabled'] is False and market.closed
+    with closing(Repository(tmp_path / 'strategy-live.db', backend='sqlite')) as repo:
+        assert repo.all('orders') == [] and repo.all('executions') == []
 
 
 @pytest.mark.parametrize('market_kwargs', [

@@ -100,7 +100,7 @@ def setup(etc=ETC):
           'MYSQL_PASSWORD': app_password, 'MYSQL_ROOT_PASSWORD': root_password}
     config = ('base_config: /app/config/sessionquant.strategy-lab-websocket.example.yaml\n'
               'db_path: /app/data/sessionquant-live-pullback-v1.db\n'
-              'allowed_symbols: [AAPL]\nminimum_amount: null\neligibility_checked_at: null\n'
+              'allowed_symbols: []\nminimum_amount: null\neligibility_checked_at: null\n'
               'eligibility_evidence: ""\npoll_seconds: 2.0\n')
     directory = etc / 'live'
     directory.mkdir(mode=0o750, parents=True, exist_ok=True)
@@ -122,7 +122,8 @@ def setup(etc=ETC):
             path.unlink(missing_ok=True)
         raise
     print('실계좌 전용 설정을 만들었습니다. 계좌 조회·DB 시작·실주문은 실행하지 않았습니다.')
-    print('사전 검사 후 실제 계좌의 소수점 주문 허용 종목·최소 금액·확인 시각을 설정하세요.')
+    print('감시 종목 중 실제 계좌에서 확인한 소수점 주문 가능 종목을 최대 50개까지 함께 등록하세요.')
+    print('빈 목록은 미설정 상태입니다. 최소 금액·확인 시각·근거를 작성하기 전에는 신규 매수를 막습니다.')
 
 
 @contextmanager
