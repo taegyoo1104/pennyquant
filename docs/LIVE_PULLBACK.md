@@ -104,7 +104,7 @@ trap 'rm -rf -- "$SQ_LIVE_BUILD"' EXIT
 sudo git -C /opt/sessionquant archive "$SQ_LIVE_REV" | tar -x -C "$SQ_LIVE_BUILD"
 sudo docker build \
   --build-arg "SQ_BUILD_REVISION=$SQ_LIVE_REV" \
-  --build-arg SQ_BUILD_SOURCE=git \
+  --build-arg SQ_BUILD_SOURCE=reviewed_archive \
   -t "sessionquant:live-$SQ_LIVE_REV" "$SQ_LIVE_BUILD"
 printf '실계좌 이미지: sessionquant:live-%s\n' "$SQ_LIVE_REV"
 BASH
