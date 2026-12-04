@@ -50,6 +50,9 @@ class Repository:
             return
         for name in KINDS:
             self.db.execute(f"CREATE TABLE IF NOT EXISTS {name} (seq INTEGER PRIMARY KEY, record_id TEXT UNIQUE, payload TEXT NOT NULL)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS ix_pending_dashboard_commands ON order_intents(seq) "
+                        "WHERE json_extract(payload,'$.kind')='dashboard_command' "
+                        "AND json_extract(payload,'$.status')='pending'")
         self.db.execute("CREATE TABLE IF NOT EXISTS engine_state (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS controls (name TEXT PRIMARY KEY, payload TEXT NOT NULL)")
         if self.db.execute("PRAGMA user_version").fetchone()[0] < 7:
@@ -172,6 +175,22 @@ class Repository:
             raise ValueError("limit must be an integer between 1 and 10000")
         rows = list(self.db.execute(f"SELECT payload FROM {kind} ORDER BY seq DESC LIMIT ?", (limit,)))
         return [json.loads(row[0]) for row in reversed(rows)]
+
+    def pending_dashboard_commands(self, now, *, batch_size=200):
+        """미처리 제어 요청만 읽는다. 오래된 요청의 만료 판단은 호출자가 수행한다."""
+        if type(batch_size) is not int or not 1 <= batch_size <= 2000:
+            raise ValueError('요청 조회 페이지 크기를 확인하세요.')
+        after = 0
+        while True:
+            rows = self.db.execute("SELECT seq,payload FROM order_intents WHERE seq>? "
+                "AND json_extract(payload,'$.kind')='dashboard_command' "
+                "AND json_extract(payload,'$.status')='pending' ORDER BY seq LIMIT ?",
+                (after, batch_size)).fetchall()
+            for seq, payload in rows:
+                after = seq
+                yield json.loads(payload)
+            if len(rows) < batch_size:
+                break
 
     def get_record(self, kind: str, record_id: str) -> dict | None:
         return self.get_records(kind, [record_id]).get(record_id)

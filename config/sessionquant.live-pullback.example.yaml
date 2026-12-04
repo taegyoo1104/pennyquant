@@ -1,0 +1,14 @@
+# 기본 실행은 계좌 조회와 장부 점검만 하며 실제 주문을 보내지 않습니다.
+# 실제 실행에는 CLI의 매 실행 확인과 대시보드의 매매 시작이 모두 필요합니다.
+base_config: sessionquant.strategy-lab-websocket.example.yaml
+db_path: ../data/sessionquant-live-pullback-v1.db
+# 집중 10종목 선정은 기존 전략을 따릅니다. 아래는 본인 계좌에서 소수점 주문
+# 자격을 확인한 종목 목록(최대 50개)이며 특정 종목으로 집중 목록을 고정하지 않습니다.
+# 빈 목록은 미설정 상태로, 사전 검사에 표시되며 신규 매수는 허용되지 않습니다.
+allowed_symbols: []
+# 본인 계좌의 현재 최소 금액과 위 종목의 소수점 주문 자격을 확인한 뒤 작성합니다.
+# 확인하지 않은 값을 추정하거나 시각만 새로 바꾸지 않습니다.
+minimum_amount: null
+eligibility_checked_at: null
+eligibility_evidence: ''
+poll_seconds: 2.0

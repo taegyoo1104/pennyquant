@@ -77,7 +77,7 @@ def _observed_price(row, quote, published_at, now, max_age):
             'price_fresh':fresh,'time_label':timestamp(at),**_day_change(row,price,at,now)}
 
 
-def focus_cards(state, assessments=None, *, quotes=None, now=None):
+def focus_cards(state, assessments=None, *, quotes=None, now=None, execution_mode='paper'):
     """저장된 스냅숏만 읽는다. 단계 진행은 주문 허가를 의미하지 않는다."""
     now=utc(now or datetime.now(timezone.utc));state=state or {}
     status,current=current_status(state,now)
@@ -129,7 +129,8 @@ def focus_cards(state, assessments=None, *, quotes=None, now=None):
                 from .status_labels import blocker_summary
                 explanation='매수 보류 · '+blocker_summary(saved['blockers'],limit=1)
         elif fresh and saved.get('order_status')=='APPROVED':
-            explanation='모의 주문 승인 · 체결은 별도로 확인해요.'
+            explanation=('실계좌 주문 판단 승인 · 증권사 체결은 별도로 확인해요.'
+                if execution_mode == 'live' else '모의 주문 승인 · 체결은 별도로 확인해요.')
         price=_observed_price(row,(quotes or {}).get(symbol) or {},state.get('updated_at'),now,limit)
         result.append({'symbol':symbol,'name':korean_name(symbol,row),**price,'monitored':monitored,'stage_fresh':fresh,
             'stage':stage,'title':title,'explanation':explanation,
@@ -190,6 +191,7 @@ def focus_cards_html(cards):
     return CARD_STYLE+'<div class="sq-focus-grid">'+''.join(elements)+'</div>'
 
 
-def render_focus_cards(state, assessments=None, *, quotes=None, now=None):
+def render_focus_cards(state, assessments=None, *, quotes=None, now=None, execution_mode='paper'):
     import streamlit as st
-    st.markdown(focus_cards_html(focus_cards(state,assessments,quotes=quotes,now=now)),unsafe_allow_html=True)
+    st.markdown(focus_cards_html(focus_cards(state,assessments,quotes=quotes,now=now,
+        execution_mode=execution_mode)),unsafe_allow_html=True)

@@ -33,6 +33,19 @@ STATUS_NAMES = {
 }
 
 
+def order_status_label(row, *, live=False):
+    """실계좌의 주문 접수를 모의 체결로 표현하지 않는다."""
+    status = str(row.get('status', '')).lower()
+    if live or row.get('execution_mode') == 'live':
+        actual = {'submitted': '전송 준비', 'submitting': '전송 결과 확인 중',
+            'accepted': '접수 · 체결 확인 중', 'pending': '접수 · 체결 확인 중',
+            'partial_filled': '부분 체결', 'pending_cancel': '취소 확인 대기',
+            'canceled': '취소', 'unknown': '접수 결과 미확인'}
+        if status in actual:
+            return actual[status]
+    return STATUS_NAMES.get(status, row.get('status', ''))
+
+
 @dataclass
 class DashboardData:
     """비밀정보를 포함하지 않는 화면용 데이터 묶음이다."""
@@ -343,7 +356,14 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
                      panel=None, styled=False) -> None:
     import streamlit as st
     from sessionquant.dashboard.overview import PAGES, render_overview, render_system, render_strategies, style
-    from sessionquant.dashboard.access import can_browse
+    from sessionquant.dashboard.access import can_browse, is_admin
+    if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL' and not is_admin():
+        if st.session_state.pop('_sq_live_private_view', False):
+            # 인증이 만료된 조각 갱신은 앱 전체를 다시 그려 이전 계좌 화면도 제거한다.
+            st.rerun()
+        from sessionquant.dashboard.live_public import render_live_public
+        render_live_public(path, selected_page=selected_page)
+        return
     if not can_browse():
         from sessionquant.dashboard.public_view import render_public
         render_public(path)
@@ -365,6 +385,8 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
     from sessionquant.dashboard.shared_read import read_page
     data=read_page(path,page=page,news_section=news_section,panel=panel)
     view=build_view(data)
+    from sessionquant.dashboard.overview import live_strategy_view
+    strategy_live = live_strategy_view(data)
     show_benchmarks = data.context.get('benchmark_collection_enabled') is not False
     if page == '대시보드' and panel == 'news' and not data.error and view['environment'] != 'PAPER_LOCAL':
         return
@@ -414,7 +436,9 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
     if (page == '뉴스·LLM' or (page == '대시보드' and view['environment'] != 'PAPER_LOCAL')) and panel != 'live':
         from sessionquant.dashboard.explanation_panel import render_explanation
         render_explanation(data.strategy_explanation)
-    if data.context.get('paper_data_policy')=='observed_paper_v1':
+    if strategy_live and page != '대시보드':
+        st.info('실계좌 전략 매매 · 주문 접수와 실제 체결을 별도로 확인합니다.')
+    if data.context.get('paper_data_policy')=='observed_paper_v1' and not strategy_live:
         if page != '대시보드':
             st.info('합성 자료 사용 · 거래는 모의로 진행합니다.' if view['synthetic'] else '실제 시세 사용 · 거래는 모의로 진행합니다.')
         if page=='시스템·설정':
@@ -461,11 +485,11 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
             else:
                 st.caption("중요 경제 일정: 미확인. 일정이 없다는 뜻은 아닙니다.")
     if page == '시장·종목':
-        if view['environment'] == 'PAPER_LOCAL':
+        if view['environment'] == 'PAPER_LOCAL' or strategy_live:
             from sessionquant.dashboard.market_quality_panel import render_quality
             if market_section('시세·품질') and available('market_quality'):
                 render_quality(data.market_quality,performance=data.market_performance,details=panel is None,
-                               show_benchmarks=show_benchmarks)
+                               show_benchmarks=show_benchmarks,execution_mode='live' if strategy_live else 'paper')
             if panel == '처리 속도' and available('market_quality', 'market_performance'):
                 from sessionquant.dashboard.market_quality_panel import render_quality_details
                 render_quality_details(data.market_quality, data.market_performance, show_benchmarks=show_benchmarks)
@@ -478,12 +502,12 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
                                      paper_policy=data.context.get('paper_data_policy'),
                                      strategy=data.context.get('strategy'))
         from sessionquant.dashboard.watchlist_panel import render_watchlist
-        if view['environment'] == 'PAPER_LOCAL':
+        if view['environment'] == 'PAPER_LOCAL' or strategy_live:
             if market_section('감시·집중 종목') and available('watchlist_state'):
                 render_watchlist(data.watchlist_state, None if 'candidates' in data.unavailable else data.tables['candidates'])
             from sessionquant.dashboard.selection_panel import render_selection
             if market_section('매수 판단') and available('portfolio_selection'):
-                render_selection(data.portfolio_selection)
+                render_selection(data.portfolio_selection, execution_mode='live' if strategy_live else 'paper')
         else:
             st.caption('시총 감시·집중 분석 정책은 모의매매에 적용합니다. 현재 실계좌 조회·제한적 검증 경로는 별도입니다.')
     if market_section('분석 이력'):
@@ -499,7 +523,7 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
         _table(rows)
         st.caption('뉴스가 없어도 차트 조건으로 후보가 될 수 있습니다. 선택한 거래 조건과 위험 한도를 통과해야 매수합니다.')
     if page == '매매 내역':
-        if data.connected and view['environment']=='PAPER_LOCAL':
+        if data.connected and (view['environment']=='PAPER_LOCAL' or strategy_live):
             from sessionquant.database.repository import Repository
             from sessionquant.trading_controls import render_controls
             from sessionquant.dashboard.access import is_admin
@@ -511,11 +535,12 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
                 with closing(Repository(path, initialize=False)) as repo:
                     render_controls(repo,positions=[{'symbol':s,**r} for s,r in positions.items()],environment=view['environment'],ledger_state=data.state)
         from sessionquant.dashboard.summary_panels import render_actual_account
-        if view['environment']=='LIVE_LOCAL': render_actual_account(data.actual_account,data.account_status)
+        if view['environment']=='LIVE_LOCAL' and not strategy_live: render_actual_account(data.actual_account,data.account_status)
         from sessionquant.dashboard.overview import filter_trades
         trade_source_counts = filter_trades(data)
         st.subheader("전략 관리 포지션과 위험 예산")
-        st.caption("상단의 토스 실제 계좌와 별도로 이 실행의 전략 장부를 표시합니다.")
+        st.caption('증권사가 확인한 체결로 관리하는 이 전략의 수량과 위험 예산입니다. 계좌 전체 자산과 구분합니다.'
+            if strategy_live else '상단의 토스 실제 계좌와 별도로 이 실행의 전략 장부를 표시합니다.')
         _table(view["positions"], "현재 전략 관리 포지션이 없습니다. 조건이 맞지 않으면 현금을 유지합니다.")
         cols = st.columns(3)
         cols[0].metric("실현 손익", usd(account.get("realized_pnl")))
@@ -588,7 +613,7 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
         from sessionquant.dashboard.performance_display import two_decimals
         order_page = trade_page(data.tables['orders'], kind='orders', source_count=trade_source_counts['orders'])
         _table([{"주문 ID": row.get("client_id", row.get("id", "")), "종목": row.get("symbol", ""), "방향": row.get("side", ""),
-                 "상태": STATUS_NAMES.get(str(row.get("status", "")).lower(), row.get("status", "")), "금액": usd(row.get("amount")),
+                 "상태": order_status_label(row, live=view['environment']=='LIVE_LOCAL'), "금액": usd(row.get("amount")),
                  "수량": str(row.get("qty", "")), "체결 수량": str(row.get("filled_qty", "")), "사유": row.get("reason", ""),
                  "생성 시각": timestamp(row.get("created_at"))} for row in order_page], "선택한 조건에서 표시할 주문이 없습니다.")
         if view['environment'] == 'PAPER_LOCAL':
@@ -653,13 +678,19 @@ def main() -> None:
     parser.add_argument("--db", default=os.getenv("SQ_DB", "data/sessionquant-paper-local.db"))
     args, _ = parser.parse_known_args()
     st.set_page_config(page_title="SessionQuant · S&P 500 장중매매", page_icon="◈", layout="wide")
-    from sessionquant.dashboard.access import render_login, can_browse
+    from sessionquant.dashboard.access import render_login, can_browse, is_admin
     with st.sidebar:
         render_login()
+    if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL' and not is_admin():
+        from sessionquant.dashboard.live_public import render_live_public
+        render_live_public(Path(args.db))
+        return
     if not can_browse():
         from sessionquant.dashboard.public_view import render_public
         render_public(Path(args.db))
         return
+    if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL':
+        st.session_state['_sq_live_private_view'] = True
     from sessionquant.dashboard.navigation import restore_navigation, remember_navigation
     restore_navigation(st.query_params, st.session_state)
     from sessionquant.dashboard.overview import PAGES, style

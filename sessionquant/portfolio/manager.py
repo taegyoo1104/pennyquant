@@ -187,14 +187,20 @@ class PortfolioManager:
         if not schedule or not schedule.opens_at <= now < schedule.fractional_deadline:
             self.broker._alert('exit_order_window_closed',now,'청산 접수 가능 시간을 벗어났습니다. 잔량을 유지하고 다음 조치를 확인하세요.',symbol)
             return None
-        if not self.broker.quote_is_fresh(quote, now):
+        fresh_quote = self.broker.quote_is_fresh(quote, now)
+        live = getattr(self.broker, 'execution_mode', 'paper') == 'live'
+        if not fresh_quote and not live:
             return None
         latch['attempt'] += 1
         seed = f'{symbol}|{latch["opened_at"]}|{latch["requested_at"]}|{latch["attempt"]}'
         client_id = 'sq-exit-' + sha256(seed.encode()).hexdigest()[:32]
-        limit = decimal(quote.bid) * (1 - self.settings.slippage_rate)
+        # 이미 정해진 실계좌 청산은 관리 잔량의 시장가 주문이다. 호가가 없을 때
+        # 장부 가격은 주문 메타데이터의 참조에만 쓰고 체결가나 새 매도 신호로 쓰지 않는다.
+        reference = decimal(quote.bid) if fresh_quote else (position.mark_price or position.avg_price)
+        limit = reference if live else reference * (1 - self.settings.slippage_rate)
         intent = OrderIntent(client_id, symbol, 'sell', now, limit, qty=position.qty,
-                             strategy=position.strategy, reason=latch['reason'],expected_price=decimal(quote.bid))
+                             strategy=position.strategy, reason=latch['reason'],
+                             expected_price=reference if fresh_quote else None)
         return self.exit_submitter(intent,quote,now) if self.exit_submitter else self.broker.submit_order(intent)
 
     def check_exits(self, quote, now: datetime, *, bearish_signal: bool = False,

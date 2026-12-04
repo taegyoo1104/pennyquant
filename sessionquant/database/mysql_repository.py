@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
@@ -302,7 +302,9 @@ class MySQLRepository:
         record_hash = sha256(record_id.encode("utf-8")).digest() if record_id is not None else None
         payload = self._json(data)
         try:
-            observed = utc(data.get("received_at") or data.get("timestamp") or data.get("analyzed_at"))
+            observed = utc(data.get('requested_at') if kind == 'order_intents'
+                and data.get('kind') == 'dashboard_command' else
+                data.get("received_at") or data.get("timestamp") or data.get("analyzed_at"))
         except (ValueError, TypeError, AttributeError):
             observed = datetime.now(timezone.utc)
         captured_at = observed.replace(tzinfo=None)
@@ -463,6 +465,24 @@ class MySQLRepository:
         rows = self._execute(f"SELECT payload FROM {table} FORCE INDEX (ix_namespace_seq) WHERE namespace=%s ORDER BY seq DESC LIMIT %s",
                              (self.namespace, limit), fetch="all")
         return [self._decode(row[0]) for row in reversed(rows)]
+
+    def pending_dashboard_commands(self, now, *, batch_size=200):
+        """유효 시간 안의 요청을 기존 시간 인덱스로 조회하며 금융 이력은 전송하지 않는다."""
+        if type(batch_size) is not int or not 1 <= batch_size <= 2000:
+            raise ValueError('요청 조회 페이지 크기를 확인하세요.')
+        cutoff = (utc(now) - timedelta(seconds=60)).replace(tzinfo=None)
+        after = 0
+        while True:
+            rows = self._execute("SELECT seq,payload FROM pq_order_intents "
+                "FORCE INDEX (ix_namespace_captured) WHERE namespace=%s AND captured_at>=%s "
+                "AND seq>%s AND payload->>'$.kind'='dashboard_command' "
+                "AND payload->>'$.status'='pending' ORDER BY seq LIMIT %s",
+                (self.namespace, cutoff, after, batch_size), fetch='all')
+            for seq, payload in rows:
+                after = seq
+                yield self._decode(payload)
+            if len(rows) < batch_size:
+                break
 
     def replace_positions(self, positions: dict) -> None:
         with self.transaction():

@@ -103,13 +103,14 @@ def render_login():
     import streamlit as st
     if os.environ.get('SQ_DASHBOARD_ACCESS') not in {'admin', 'shared'}:
         return
+    actual = os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL'
     if is_admin():
-        st.caption('관리자 · 로그인 유효시간 1시간')
+        st.caption(('실계좌 관리자' if actual else '관리자')+' · 로그인 유효시간 1시간')
         if st.button('로그아웃', key='sq_logout'):
             st.session_state.pop(_GRANT, None)
             st.rerun()
         return
-    st.caption('공개 조회 · 실제 시세 기반 모의매매')
+    st.caption('시장 정보 공개 · 계좌·매매 관리는 관리자 로그인 후 이용' if actual else '공개 조회 · 실제 시세 기반 모의매매')
     with st.expander('관리자 로그인'):
         if not credential():
             st.info('관리자 접속이 아직 설정되지 않았습니다.')

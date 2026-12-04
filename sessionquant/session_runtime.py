@@ -24,8 +24,8 @@ from .session_config import SessionConfig
 from .session_engine import SessionEngine, event_time
 
 
-def bind_runtime(repo, *, source: str, identity: str, synthetic: bool = False):
-    expected = {"version": 2, "environment": "PAPER_LOCAL", "source": source,
+def bind_runtime(repo, *, source: str, identity: str, synthetic: bool = False, environment='PAPER_LOCAL'):
+    expected = {"version": 2, "environment": environment, "source": source,
                 "identity": identity, "synthetic": synthetic, "live_orders_enabled": False}
     previous = repo.get_control("sq_runtime")
     if previous is not None and previous != expected:
@@ -126,14 +126,21 @@ def batch_events(batch, *, delivered_at: datetime | None = None,
 
 
 async def run_session(config: SessionConfig, *, no_dashboard=False, port=8501, max_cycles=None,
-                      desktop_notifications=True):
+                      desktop_notifications=True, live_context=None):
     from .market_shutdown import with_graceful_sigterm
     return await with_graceful_sigterm(lambda: _run_session(config, no_dashboard=no_dashboard,
-        port=port, max_cycles=max_cycles, desktop_notifications=desktop_notifications))
+        port=port, max_cycles=max_cycles, desktop_notifications=desktop_notifications, live_context=live_context))
 
 
 async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, max_cycles=None,
-                       desktop_notifications=True):
+                       desktop_notifications=True, live_context=None):
+    live = live_context is not None
+    if live:
+        from .live.strategy_config import LiveStrategyConfig
+        if not isinstance(config, LiveStrategyConfig) or not live_context.acknowledged:
+            raise ValueError('실계좌 전용 설정과 명시적 주문 활성화가 필요합니다.')
+    elif config.environment != 'PAPER_LOCAL':
+        raise ValueError('일반 실행은 모의매매만 허용합니다.')
     if max_cycles is not None and (type(max_cycles) is not int or max_cycles < 1):
         raise ValueError("max_cycles는 1 이상이어야 합니다.")
     if type(port) is not int or not 1024 <= port <= 65535:
@@ -151,6 +158,8 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
     explainer = explanation_task = explanation_owner = None
     quote_feed = quote_task = quote_delivery = None
     benchmark_feed = benchmark_task = None
+    order_worker = order_task = order_stop = None
+    live_residual = False
     quote_batch_seconds=0.
     notifier = DesktopNotifier(enabled=desktop_notifications)
     engine = None
@@ -158,7 +167,14 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
     with stack:
         try:
             identity = str(config.input_path.resolve()) if config.input_path else ("toss-readonly-websocket-v1" if config.quote_transport=="websocket" else "toss-readonly")
-            bind_runtime(repo, source=config.source, identity=identity)
+            execution_broker = None
+            if live:
+                from .live.strategy_runtime import account_lease, bind_live_identity
+                from .live.portfolio import LivePortfolioBroker
+                stack.enter_context(account_lease(repo, live_context.account_seq))
+                bind_live_identity(repo, config, live_context.account_seq)
+                execution_broker = LivePortfolioBroker(PortfolioSettings(**config.portfolio), repo, live_context.account_seq)
+            bind_runtime(repo, source=config.source, identity=identity, environment=config.environment)
             if config.news_enabled:
                 from .macro.models import LLMSettings
                 from .macro.service import NewsPipeline
@@ -176,7 +192,8 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
                                     audit_settings=config.llm_debug_audit,macro_context_llm=config.macro_context_llm,
                                     environment=config.environment,regular_session_analysis=True)
             from .trading_controls import begin_session
-            control_state=begin_session(repo,mode="paper")
+            control_state=begin_session(repo,mode='live' if live else 'paper',
+                **({'account_seq':live_context.account_seq, 'armed':True} if live else {}))
             from .trading_controls import finish_session
             stack.callback(finish_session,repo,control_state)
             if config.watchlist_enabled:
@@ -202,7 +219,9 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
                                    execution_clock=(lambda: datetime.now(timezone.utc)) if config.source=='toss' else None,
                                    quote_recovery_wait=config.quote_transport=='websocket',
                                    submission_quote_buys=config.submission_quote_buys,
-                                   submission_quote_sells=config.submission_quote_sells,auxiliary_storage=config.auxiliary_storage)
+                                   submission_quote_sells=config.submission_quote_sells,auxiliary_storage=config.auxiliary_storage,
+                                   execution_broker=execution_broker,
+                                   live_entry_check=live_context.eligibility_verifier if live else None)
             if config.recording_enabled:
                 from .research.journal import start,stop
                 start(repo,engine,source=config.source)
@@ -256,12 +275,17 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
                     repo.set_control(BENCHMARK_VIEW,{'enabled':False})
                 if hasattr(market, 'restore_seen'):
                     market.restore_seen(engine.market.bars)
+            if live:
+                from .live.strategy_session import prepare_execution
+                order_worker = await prepare_execution(engine, market.client, live_context)
+                order_stop = asyncio.Event()
+                order_task = asyncio.create_task(order_worker.run(order_stop))
             if not no_dashboard:
                 app = Path(__file__).parent / "dashboard" / "session_app.py"
                 dashboard = subprocess.Popen([sys.executable, "-m", "streamlit", "run", str(app),
                     "--server.address", "127.0.0.1", "--server.port", str(port), "--server.headless", "true",
                     "--", "--db", str(config.db_path)], env=dashboard_environment(database=True))
-                print(f"SessionQuant 모의매매 대시보드: http://127.0.0.1:{port}", flush=True)
+                print(f"SessionQuant {'실계좌' if live else '모의매매'} 대시보드: http://127.0.0.1:{port}", flush=True)
             if config.strategy_explanation.get('enabled'):
                 from .strategy_explanation import StrategyExplainer
                 if news is None:
@@ -271,7 +295,8 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
                     explanation_owner.regular_session_only = True
                 explainer=StrategyExplainer(repo,news.analyzer if news else explanation_owner,
                     {**config.strategy_explanation, 'regular_session_only': True})
-            print("PAPER_LOCAL 실행 중입니다. 실제 주문은 비활성화되어 있습니다.", flush=True)
+            print('LIVE_LOCAL 실계좌 실행 · 관리자 매매 시작 대기' if live else
+                  'PAPER_LOCAL 실행 중입니다. 실제 주문은 비활성화되어 있습니다.', flush=True)
             next_account=0.
             cycles, next_market, next_news, next_tick, next_universe = 0, 0., 0., 0., time.monotonic() + 86400
             next_explanation=0.
@@ -279,6 +304,9 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
             next_benchmarks=0.
             while max_cycles is None or cycles < max_cycles:
                 current, monotonic = datetime.now(timezone.utc), time.monotonic()
+                if order_task and order_task.done():
+                    order_task.result()
+                    raise RuntimeError('실계좌 주문 확인 작업이 종료됐습니다. 실제 주문·잔고 확인이 필요합니다.')
                 if quote_delivery and monotonic >= next_quotes:
                     if quote_task.done():
                         quote_task.result()
@@ -403,7 +431,37 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
                     stack.callback(task.cancel)
                     next_universe = monotonic + 86400
                 await asyncio.sleep(.1)
+        except asyncio.CancelledError:
+            if not live:
+                raise
+            # 실계좌는 취소 신호 뒤에도 정리 결과를 반환한다. 일반 SIGTERM 래퍼가
+            # 잔량이 있는 종료를 성공 코드 0으로 바꾸지 않도록 이 경로에서 마친다.
         finally:
+            if live and engine and engine.control_state is not None:
+                engine.control_state.update(running=False, armed=False)
+                def stop_live_control(current):
+                    if all(current.get(key) == engine.control_state.get(key)
+                           for key in ('mode', 'account_seq', 'run_id')):
+                        return {**current, 'running': False, 'armed': False}
+                    return current
+                try:
+                    repo.update_control('trade_control_state', stop_live_control, {})
+                except Exception:
+                    live_residual = True
+                    engine.failed = True
+            if order_stop:
+                order_stop.set()
+            if order_task:
+                # 중단 시 전송 결과를 성공으로 가정하지 않는다. 전송 중 취소는
+                # 실주문 어댑터가 UNKNOWN으로 보존하여 다음 실행에서 확인한다.
+                if not order_task.done():
+                    order_task.cancel()
+                await asyncio.gather(order_task, return_exceptions=True)
+            if live and engine and engine.failed:
+                live_residual = True
+            if live and order_worker:
+                if not await order_worker.shutdown_buys(timeout_seconds=10):
+                    live_residual = True
             if benchmark_feed:
                 benchmark_feed.stop()
             if quote_feed:
@@ -439,5 +497,15 @@ async def _run_session(config: SessionConfig, *, no_dashboard=False, port=8501, 
                         if order.intent.side == "buy":
                             engine.broker.cancel_order(order.client_id)
                     engine.tick(datetime.now(timezone.utc))
-                    repo.set_control("engine_status", "정지됨: 미청산 모의 포지션은 다음 실행에서 복구됩니다.")
-    return 0
+                    repo.set_control("engine_status", ('실계좌 엔진 중지: 실제 미체결·잔고를 확인하세요. 자동 청산 완료를 뜻하지 않습니다.'
+                        if live else '정지됨: 미청산 모의 포지션은 다음 실행에서 복구됩니다.'))
+                    if live and (engine.broker.positions or engine.broker.get_open_orders()):
+                        live_residual = True
+                        repo.record('alerts', {'id':'live-strategy-stopped-residual',
+                            'timestamp':datetime.now(timezone.utc), 'severity':'critical',
+                            'code':'live_residual_requires_review',
+                            'message':'실계좌 주문 또는 잔량이 남은 상태에서 엔진이 중지됐습니다. 토스 앱에서 확인하세요.'})
+                    if live and order_worker and (not order_worker.broker.reconciled
+                            or order_worker.broker.state.get('halt_reasons')):
+                        live_residual = True
+    return 2 if live_residual else 0

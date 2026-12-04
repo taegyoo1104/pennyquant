@@ -204,6 +204,55 @@ def test_only_shared_profile_permits_8443_to_authenticated_listener():
         routes.validate(config, ready=True, shared=True)
 
 
+@pytest.mark.parametrize('shared', [False, True])
+@pytest.mark.parametrize('ready', [False, True])
+@pytest.mark.parametrize('proxy', [
+    'http://127.0.0.1:8503', 'http://127.0.0.1:8503/', 'http://localhost:8503/live',
+    'https://localhost:8503', 'http://[::1]:8503', 'localhost:8503', '//127.0.0.1:8503',
+])
+def test_extra_public_funnel_cannot_expose_live_admin(shared, ready, proxy):
+    routes = routes_module()
+    public_port = 8501 if shared else 8502
+    config = {'AllowFunnel': {'node:8443': True, 'node:10000': True}, 'Web': {
+        'node:8443': {'Handlers': {'/': {'Proxy': f'http://127.0.0.1:{public_port}'}}},
+        'node:10000': {'Handlers': {'/live': {'Proxy': proxy}}},
+    }}
+    with pytest.raises(ValueError, match='실거래 관리자 포트'):
+        routes.validate(config, ready=ready, shared=shared)
+
+
+@pytest.mark.parametrize('shared', [False, True])
+@pytest.mark.parametrize('ready', [False, True])
+@pytest.mark.parametrize('target', ['127.0.0.1:8503', 'localhost:8503', '[::1]:8503'])
+def test_extra_public_tcp_funnel_cannot_expose_live_admin(shared, ready, target):
+    routes = routes_module()
+    public_port = 8501 if shared else 8502
+    config = {'AllowFunnel': {'node:8443': True, 'node:10000': True}, 'Web': {
+        'node:8443': {'Handlers': {'/': {'Proxy': f'http://127.0.0.1:{public_port}'}}},
+    }, 'TCP': {'8443': {'HTTPS': True}, '10000': {'TCPForward': target}}}
+    with pytest.raises(ValueError, match='실거래 관리자 포트'):
+        routes.validate(config, ready=ready, shared=shared)
+
+
+@pytest.mark.parametrize('shared', [False, True])
+@pytest.mark.parametrize('address', ['node:443', 'node:10000'])
+@pytest.mark.parametrize('funnel_disabled', [False, True])
+@pytest.mark.parametrize('transport', ['web', 'tcp'])
+def test_private_live_admin_serve_preserves_public_dashboard(shared, address, funnel_disabled, transport):
+    routes = routes_module()
+    public_port = 8501 if shared else 8502
+    config = {'AllowFunnel': {'node:8443': True}, 'Web': {
+        'node:8443': {'Handlers': {'/': {'Proxy': f'http://127.0.0.1:{public_port}'}}},
+    }}
+    if transport == 'web':
+        config['Web'][address] = {'Handlers': {'/': {'Proxy': 'http://127.0.0.1:8503'}}}
+    else:
+        config['TCP'] = {address.rsplit(':', 1)[-1]: {'TCPForward': '127.0.0.1:8503'}}
+    if funnel_disabled:
+        config['AllowFunnel'][address] = False
+    routes.validate(config, ready=True, shared=shared)
+
+
 @pytest.mark.parametrize('role,hashed,xsrf,allowed', [
     ('shared', True, 'true', True), ('local', True, 'true', False),
     ('admin', True, 'true', False), ('shared', False, 'true', False),

@@ -28,6 +28,14 @@ def parser():
     live.add_argument("--max-polls",type=int)
     live.add_argument("--dashboard",action="store_true",help="대시보드를 열고 매매 시작 버튼 대기")
     live.add_argument("--port",type=int,default=8502)
+    live_strategy=sub.add_parser("live-strategy", help="실계좌 눌림목 준비; 기본은 주문 없는 계좌·장부 점검")
+    live_strategy.add_argument("--config",type=Path,default=Path("config/sessionquant.live-pullback.example.yaml"))
+    live_strategy.add_argument("--execute",action="store_true",help="이번 실행의 실주문 기능 활성화; 매매 시작은 관리자 화면에서 별도 요청")
+    live_strategy.add_argument("--confirm-account-seq",type=int)
+    live_strategy.add_argument("--acknowledge-live-orders",action="store_true")
+    live_strategy.add_argument("--no-dashboard",action="store_true")
+    live_strategy.add_argument("--port",type=int,default=8503)
+    live_strategy.add_argument("--max-cycles",type=int)
     account=sub.add_parser("run-account",help="내 실제 계좌 보유·매수 가능 금액·미체결 조회; 주문 없음")
     account.add_argument("--db",type=Path,default=Path("data/sessionquant-account.db"))
     account.add_argument("--interval",type=int,default=10)
@@ -184,7 +192,7 @@ def main(argv=None):
         print("로컬 .env를 읽지 못했습니다. requirements.lock 설치와 파일 접근 권한을 확인하세요.",file=sys.stderr)
         return 2
     argv = list(sys.argv[1:] if argv is None else argv)
-    if (not argv or argv[0]!="live-local") and any(x in {"--live", "--acknowledge-live-orders"} for x in argv):
+    if (not argv or argv[0] not in {"live-local", "live-strategy"}) and any(x in {"--live", "--acknowledge-live-orders"} for x in argv):
         print("SessionQuant Phase 0~4에서는 실제 주문을 실행할 수 없습니다.", file=sys.stderr)
         return 2
     # 기존 자료 재생과 수집 명령은 식별자·장부 형식을 바꾸지 않고 유지한다.
@@ -290,6 +298,15 @@ def main(argv=None):
             result=asyncio.run(live_local(args.config,execute=args.execute,confirm_account_seq=args.confirm_account_seq,
                 acknowledge=args.acknowledge_live_orders,max_polls=args.max_polls,dashboard=args.dashboard,port=args.port))
             print(json.dumps(result,ensure_ascii=False,indent=2))
+        elif args.command == "live-strategy":
+            from .live.strategy_runtime import live_strategy
+            result=asyncio.run(live_strategy(args.config,execute=args.execute,
+                acknowledge=args.acknowledge_live_orders,confirm_account_seq=args.confirm_account_seq,
+                no_dashboard=args.no_dashboard,port=args.port,max_cycles=args.max_cycles))
+            if isinstance(result,dict):
+                print(json.dumps(result,ensure_ascii=False,indent=2))
+            elif isinstance(result,int):
+                return result
         elif args.command == "doctor":
             print(json.dumps({"project": "SessionQuant", "version": "2.1.0", "python": sys.version.split()[0],
                 "environment": "PAPER_LOCAL", "live_orders_enabled": False,
@@ -406,7 +423,7 @@ def main(argv=None):
         print(f"SessionQuant: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        message="실거래 검증 중지: 주문 취소·청산 완료를 의미하지 않습니다. 토스 앱에서 미체결·잔량을 확인하세요." if args.command=="live-local" else "운영을 중지했습니다. 저장된 주문·포지션 상태는 다음 실행에서 복구됩니다."
+        message="실거래 검증 중지: 주문 취소·청산 완료를 의미하지 않습니다. 토스 앱에서 미체결·잔량을 확인하세요." if args.command in {"live-local", "live-strategy"} else "운영을 중지했습니다. 저장된 주문·포지션 상태는 다음 실행에서 복구됩니다."
         print(message, file=sys.stderr)
         return 130
 

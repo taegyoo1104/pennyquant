@@ -92,7 +92,8 @@ def test_disabled_timer_creates_no_attempt_or_external_command(automatic):
     assert not (module.STATE/'session.json').exists()
 
 
-@pytest.mark.parametrize('blocker', ['maintenance', 'storage-blocked', 'projection-preparation-blocked', 'cd'])
+@pytest.mark.parametrize('blocker', ['maintenance', 'storage-blocked', 'projection-preparation-blocked',
+                                   'live-recovery-required', 'cd'])
 def test_maintenance_and_failed_cd_defer_before_calendar_or_app_access(automatic, blocker):
     module, fixture = automatic
     if blocker == 'cd':

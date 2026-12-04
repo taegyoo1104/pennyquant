@@ -103,7 +103,7 @@ def locked(name):
 
 def blockers():
     if any((CONFIG/name).exists() for name in (
-            'maintenance', 'storage-blocked', 'projection-preparation-blocked')):
+            'maintenance', 'storage-blocked', 'projection-preparation-blocked', 'live-recovery-required')):
         return 'MAINTENANCE_BLOCKED'
     if (CD_STATE/'attempt.json').exists():
         return 'CD_REVIEW_REQUIRED'

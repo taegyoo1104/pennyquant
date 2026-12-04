@@ -14,6 +14,7 @@ SELL_REASONS = {
 }
 
 ORDER_REASONS = {
+    'live_entry_unverified':'실계좌 주문 조건 미확인 · 허용 종목·계좌·수수료 확인 중',
     'assumed_order_timeout':'주문 대기 시간 초과',
     'day_expired':'장 마감 · 당일 주문 만료',
     'websocket_quote_unavailable':'실시간 호가 확인 대기',
@@ -53,6 +54,8 @@ QUOTE_WAIT_REASONS = {
 
 
 def fill_timing_label(row):
+    if row.get('execution_mode')=='live' or row.get('fill_model_version')=='toss_actual_v1':
+        return '증권사 확인 체결'
     history=row.get('lifecycle') or []
     audit=(history[0].get('order_audit') or {}) if history and isinstance(history[0],dict) else {}
     timing=(row.get('buy_fill_timing') or row.get('sell_fill_timing')
