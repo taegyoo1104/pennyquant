@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone, timedelta
 from time import monotonic
+import logging
 
 import httpx
 
@@ -75,8 +76,8 @@ class TossSessionSource:
         self._slow_cycles = []
         self._seen: dict[str, set[tuple]] = {}
         self._bar_evidence = {}
-        from .candle_incidents import CandleIncidents
-        self._candle_incidents = CandleIncidents(watchlist.repo) if watchlist is not None and quote_feed is not None else None
+        self._candle_incidents = None
+        self._candle_diagnostic_warning_after = 0.0
 
     async def _legacy_poll(self, symbols: list[str], now: datetime | None = None, *,
                    priority_symbols: tuple[str, ...] | list[str] = ()) -> MarketBatch:
@@ -134,10 +135,40 @@ class TossSessionSource:
         self.watchlist.repo.set_control('market_performance_v1',{
             'scope':'collector_task','backend':self.watchlist.repo.backend,
             'latest':latest,'slowest_this_process':self._slow_cycles})
-        if self._candle_incidents is not None:
-            self._publish_conflicts(utc(self.clock()), priority_symbols)
-            self._candle_incidents.observe(self.watchlist.state, latest, utc(self.clock()), priority=priority_symbols)
+        self._record_candle_incidents(latest, utc(self.clock()), priority_symbols)
         return batch
+
+    def _warn_candle_diagnostics(self):
+        current = monotonic()
+        if current >= self._candle_diagnostic_warning_after:
+            self._candle_diagnostic_warning_after = current + 300
+            logging.getLogger(__name__).warning('분봉 진단을 갱신하지 못했습니다. 시세 처리는 계속하며 경고는 5분 간격으로 제한합니다.')
+
+    def _refresh_conflict_diagnostics(self, now, priority=()):
+        if self.quote_feed is None:
+            return
+        state = self.watchlist.state
+        try:
+            self._publish_conflicts(now, priority)
+            state['candle_conflicts_status_v1'] = {'status': 'READY', 'observed_at': now.isoformat()}
+        except Exception:
+            # 오래된 충돌이나 빈 목록을 현재의 확인 결과로 오해하지 않도록 명시한다.
+            state.pop('candle_conflicts_v1', None)
+            state['candle_conflicts_status_v1'] = {'status': 'UNKNOWN', 'observed_at': now.isoformat()}
+            self._warn_candle_diagnostics()
+
+    def _record_candle_incidents(self, performance, now, priority=()):
+        if self.quote_feed is None:
+            return
+        try:
+            # 공통 실행기는 같은 REST 클라이언트로 만든 스트림을 생성 이후에 연결한다.
+            # 최초 스트림 폴링에서 한 번만 생성하여 진단의 빈도 제한을 유지한다.
+            if self._candle_incidents is None:
+                from .candle_incidents import CandleIncidents
+                self._candle_incidents = CandleIncidents(self.watchlist.repo)
+            self._candle_incidents.observe(self.watchlist.state, performance, now, priority=priority)
+        except Exception:
+            self._warn_candle_diagnostics()
 
     def restore_seen(self, bars):
         """수정 확인 수신 시각을 포함한 원래 관측을 복원한다."""
@@ -186,12 +217,16 @@ class TossSessionSource:
                              for b in groups.get((symbol, stamp), [])))
 
     def _publish_conflicts(self, now, priority=()):
+        from .candle_revisions import revision_diagnostic
         active = set(priority) | {r['ticker'] for r in self.watchlist.state.get('focus',[]) if r.get('ticker')}
         details = {}
         for symbol in active:
             stamps = sorted(self._conflict_minutes(symbol,now))
             if stamps:
-                details[symbol] = {'count':len(stamps),'minutes':[t.isoformat() for t in stamps[:3]]}
+                groups = self._bar_evidence.get(symbol, {})
+                details[symbol] = {'count':len(stamps),'minutes':[t.isoformat() for t in stamps[:3]],
+                    'details':[row for t in stamps[:3]
+                               if (row := revision_diagnostic(groups[(symbol,t)], now)) is not None]}
         self.watchlist.state['candle_conflicts_v1'] = details
 
     async def _managed_poll(self, now=None, *, priority_symbols=()):
@@ -659,7 +694,10 @@ class TossSessionSource:
                 provider_read_observations=getattr(self.client,'read_observations',{}),
                 candle_observations=getattr(self.client,'candle_observations',{}))
             with measure('watchlist_publish'):
-                manager.publish(utc(self.clock()),priority_symbols=priority_symbols)
+                current = utc(self.clock())
+                # 기존 제어 저장 직전에 갱신하므로 추가 쓰기나 한 주기 늦은 충돌 상태를 만들지 않는다.
+                self._refresh_conflict_diagnostics(current, priority_symbols)
+                manager.publish(current,priority_symbols=priority_symbols)
             if self.close_display is not None:
                 current = utc(self.clock())
                 captured = self.close_display.state.get('captured_at')

@@ -91,6 +91,7 @@ def render_quality(state, *, performance=None, details=True, show_benchmarks=Tru
         column.metric(label, '개장 대기' if pending else coverage_display(report, key), help=help_text)
     st.caption('전략 RVOL은 계산값·시세·확정봉 조건을 확인한 수입니다. 분할 비교 근거 검증은 아래 표에서 별도로 표시합니다.')
     _table([{'차단 사유':code,'종목 수':count} for code,count in report['blocker_counts'].items()],
+           '기록된 입력 차단 사유가 없습니다. 매수 승인은 별도입니다.' if report['items'] else
            '아직 평가한 종목이 없습니다. 입력 미확인은 매수 허가가 아닙니다.')
     rows = []
     for item in report['items']:

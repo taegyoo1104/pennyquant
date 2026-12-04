@@ -9,6 +9,8 @@ from datetime import timedelta
 SOURCE = 'toss:/api/v1/candles:1m'
 SETTLE_SECONDS = 60
 CONFIRM_SECONDS = 5
+VALUE_FIELDS = ('open', 'high', 'low', 'close', 'volume', 'source', 'price_adjustment')
+DIAGNOSTIC_REASONS = frozenset({'SETTLING', 'AWAITING_REPEAT', 'MIN_INTERVAL_WAIT', 'MIXED_LATEST', 'SOURCE_MISMATCH'})
 
 
 def value_key(bar):
@@ -36,6 +38,33 @@ def selected_version(rows, now):
     if len(confirmations) >= 2 and (max(confirmations)-min(confirmations)).total_seconds() >= CONFIRM_SECONDS:
         return candidate
     return None
+
+
+def revision_diagnostic(rows, now):
+    """충돌 중인 한 분의 차이 항목과 확인 상태만 반환하고 시세·출처 원문은 제외한다."""
+    visible = [b for b in rows if b.timestamp <= b.received_at <= now]
+    if not visible or selected_version(visible, now) is not None:
+        return None
+    latest_at = max(b.received_at for b in visible)
+    latest = [b for b in visible if b.received_at == latest_at]
+    # 과거부터 보존된 관측본 사이에 다른 항목을 나타내며 공급자의 수정 원인은 추측하지 않는다.
+    fields = [field for field in VALUE_FIELDS if len({getattr(b, field) for b in visible}) > 1]
+    count = 0
+    if any(b.source != SOURCE or b.price_adjustment != 'raw' for b in visible):
+        reason = 'SOURCE_MISMATCH'
+    elif len({value_key(b) for b in latest}) != 1:
+        reason = 'MIXED_LATEST'
+    else:
+        candidate = latest[0]
+        different_at = max(b.received_at for b in visible if value_key(b) != value_key(candidate))
+        confirmations = {b.received_at for b in visible if value_key(b) == value_key(candidate)
+            and b.received_at > different_at
+            and b.received_at >= b.timestamp + timedelta(seconds=SETTLE_SECONDS)}
+        count = min(2, len(confirmations))
+        reason = ('SETTLING' if now < candidate.timestamp + timedelta(seconds=SETTLE_SECONDS) else
+                  'MIN_INTERVAL_WAIT' if count == 2 else 'AWAITING_REPEAT')
+    return {'minute_at': latest[0].timestamp.isoformat(), 'changed_fields': fields,
+            'latest_received_at': latest_at.isoformat(), 'confirmation_count': count, 'reason': reason}
 
 
 def retain_observation(rows, bar):

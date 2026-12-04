@@ -15,12 +15,15 @@ def newest_first(rows):
     return sorted(rows, key=stamp, reverse=True)
 
 
-def trade_page(rows, *, kind, source_count, scope="detail"):
+def trade_page(rows, *, kind, source_count, scope="detail", environment="PAPER_LOCAL"):
     import streamlit as st
     label = '주문' if kind == 'orders' else '체결'
     if not rows:
+        # 조회한 장부의 환경을 표시한다. 문구 때문에 DB나 조회 범위를 바꾸지 않는다.
+        ledger = {'PAPER_LOCAL': '모의 장부', 'LIVE_LOCAL': '실계좌 전략 장부',
+                  'LIVE_GCP': '실계좌 전략 장부'}.get(environment, '장부')
         st.info(f'선택한 기간·종목·전략에 맞는 {label} 기록이 없습니다. 필터를 변경해 주세요.'
-                if source_count else f'현재 모의 장부에서 조회된 {label} 기록이 없습니다.')
+                if source_count else f'현재 {ledger}에서 조회된 {label} 기록이 없습니다.')
         return []
     visible = newest_first(rows)[:PAGE_SIZE * MAX_PAGES]
     pages = (len(visible) + PAGE_SIZE - 1) // PAGE_SIZE

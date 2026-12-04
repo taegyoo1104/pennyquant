@@ -35,6 +35,24 @@ def code(value):
     return value if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_:-]{1,64}', value) else None
 
 
+def revision_details(rows):
+    """고정된 진단 필드만 최대 세 분까지 복사하여 원본 값이 기록에 섞이지 않게 한다."""
+    from .candle_revisions import VALUE_FIELDS, DIAGNOSTIC_REASONS
+    result = []
+    for row in rows[:3] if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not stamp(row.get('minute_at')):
+            continue
+        fields = row.get('changed_fields')
+        count = row.get('confirmation_count')
+        reason = row.get('reason')
+        result.append({'minute_at': stamp(row['minute_at']),
+            'changed_fields': [field for field in VALUE_FIELDS if isinstance(fields, list) and field in fields],
+            'latest_received_at': stamp(row.get('latest_received_at')),
+            'confirmation_count': count if type(count) is int and 0 <= count <= 2 else None,
+            'reason': reason if isinstance(reason, str) and reason in DIAGNOSTIC_REASONS else None})
+    return result
+
+
 class CandleIncidents:
     def __init__(self, repo):
         self.repo = repo
@@ -118,13 +136,15 @@ class CandleIncidents:
         for symbol in targets[:3]:
             item = refresh.get(symbol, {})
             read = next((r for r in reversed(reads) if r.get('symbol') == symbol), {})
+            conflict = state.get('candle_conflicts_v1',{}).get(symbol,{})
             symbols.append({'symbol': symbol, 'target_at': stamp(item.get('target_at')),
                 'latest_closed_at': stamp(item.get('latest_closed_at')), 'received_at': stamp(item.get('received_at')),
                 'attempts': number(item.get('attempts')), 'request_started_at': stamp(read.get('started_at')),
                 'request_finished_at': stamp(read.get('observed_at')), 'request_seconds': number(read.get('duration_seconds')),
                 'request_status': code(read.get('status')),
-                'conflicting_minutes': state.get('candle_conflicts_v1',{}).get(symbol,{}).get('count',0),
-                'conflict_at': [stamp(t) for t in state.get('candle_conflicts_v1',{}).get(symbol,{}).get('minutes',[])[:3]]})
+                'conflicting_minutes': conflict.get('count',0),
+                'conflict_at': [stamp(t) for t in conflict.get('minutes',[])[:3]],
+                'conflicts': revision_details(conflict.get('details'))})
         phases = {r.get('phase'): number(r.get('seconds')) for r in performance.get('phases', [])}
         return {'at': now.isoformat(), 'reasons': reasons, 'cycle_seconds': cycle,
             'calls': number(state.get('last_cycle_calls')), 'call_budget': number(state.get('cycle_call_budget')),

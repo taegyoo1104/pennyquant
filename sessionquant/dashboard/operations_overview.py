@@ -276,11 +276,12 @@ def render_home_news(data):
     from .overview import link
     from .news_queue_panel import render_news_queue
     from .access import can_browse
+    execution_mode = _execution_mode(data)
     if not can_browse():
-        render_explanation_summary(data.strategy_explanation)
+        render_explanation_summary(data.strategy_explanation, execution_mode=execution_mode)
         return
     render_news_queue(data.news_status)
-    render_explanation_summary(data.strategy_explanation)
+    render_explanation_summary(data.strategy_explanation, execution_mode=execution_mode)
     with st.expander('뉴스·AI 수집 현황'):
         render_operation_cards(data, {'quotes': {}}, news_only=True)
     link('뉴스·AI 자세히 보기', '뉴스·LLM')

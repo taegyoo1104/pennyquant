@@ -51,11 +51,8 @@ def render_trade_history(data, path=None, *, execution_mode='paper'):
     kind = '증권사 확인 체결' if execution_mode == 'live' else '모의 체결'
     st.markdown(f'<div class="sq-section"><h2>매매 기록</h2><p>{kind} · 조회된 {len(rows):,}건 · 체결 금액은 수수료 제외</p></div>', unsafe_allow_html=True)
     st.caption(f'최신순 · 페이지당 {PAGE_SIZE}건 · 최대 {MAX_PAGES}페이지({PAGE_SIZE * MAX_PAGES}건) 표시')
-    if execution_mode == 'live' and not rows:
-        st.info('현재 실계좌 전략 장부에서 조회된 체결 기록이 없습니다.')
-        page = []
-    else:
-        page = trade_page(rows, kind='executions', source_count=len(rows), scope='home')
+    page = trade_page(rows, kind='executions', source_count=len(rows), scope='home',
+                      environment='LIVE_LOCAL' if execution_mode == 'live' else 'PAPER_LOCAL')
     if page:
         st.markdown(trade_cards_html(page, execution_mode=execution_mode), unsafe_allow_html=True)
     if path is not None:

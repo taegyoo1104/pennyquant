@@ -3,6 +3,7 @@ import asyncio
 from collections import deque
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import json
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from sessionquant.dashboard.session_app import load_database
 from sessionquant.database.repository import Repository
 from sessionquant.macro.analysis import BudgetedAnalyzer
 from sessionquant.macro.models import LLMSettings
+from sessionquant.portfolio.models import FractionalFill
 from sessionquant.strategy_explanation import STATE, VIEW, StrategyExplainer, snapshot
 
 
@@ -43,8 +45,10 @@ def live_db(tmp_path, monkeypatch):
 
 
 def _inputs(now=NOW):
+    fill = FractionalFill('fixture-fill', 'fixture-order', 'AAPL', 'buy', Decimal('.1'),
+        Decimal('100'), Decimal('0'), now, fill_model_version='toss_actual_v1', execution_mode='live')
     engine = SimpleNamespace(selection_frame=None, _lab_rows=[], strategy='pullback_simple',
-        synthetic=False, broker=SimpleNamespace(fills=[]))
+        synthetic=False, broker=SimpleNamespace(execution_mode='live', fills=[fill]))
     return snapshot(engine, None, now)
 
 
