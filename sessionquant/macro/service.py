@@ -255,8 +255,11 @@ class NewsPipeline:
             if now-article.published_at>timedelta(hours=24):analysis={**analysis,'context_only':True}
             self._store_macro(article,analysis)
         if self.analysis_queue:
+            key = getattr(self.analyzer, 'api_key', None)
+            key_error = ('llm_key_missing' if key == '' else 'llm_key_format'
+                         if key is not None and any(not 33 <= ord(char) <= 126 for char in key) else '')
             await self.analysis_queue.drain(self._analyze_queued, held=held_symbols, focused=symbols,
-                                            now=max(now, utc(self.clock())))
+                                            now=max(now, utc(self.clock())), key_error=key_error)
         if self.calendar and self.schedule.claim('calendar_cycle',calendar_interval,now):
             try:
                 values=await self.calendar.fetch()

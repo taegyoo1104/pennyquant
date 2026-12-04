@@ -14,6 +14,7 @@ MAX_DONE = 2000
 BATCH_SIZE = 3
 BATCH_SECONDS = 300
 MAX_ATTEMPTS = 3
+KEY_ERRORS = {'llm_key_missing', 'llm_key_format'}
 
 
 def session_phase(now):
@@ -105,13 +106,24 @@ class NewsAnalysisQueue:
             reason = macro_reason(article, now, self.macro_max_age)
         return article, reason
 
-    async def drain(self, process, *, held=(), focused=(), now=None):
+    async def drain(self, process, *, held=(), focused=(), now=None, key_error=''):
         now = utc(now or self.clock())
         if session_phase(now) != 'REGULAR':
             self._change(lambda state: None, now)
             return
+        if key_error in KEY_ERRORS:
+            # 키 준비는 유료 분석 시도가 아니다. 기사 만료·보관 한도는 적용하되
+            # 미호출을 실패로 세거나 같은 감사 기록을 매 회차 쌓지 않는다.
+            self._change(lambda state: state.update(key_wait=key_error), now)
+            return
         chosen = []
         def claim(state):
+            state.pop('key_wait', None)
+            for item in state['items'].values():
+                if item.get('last_error') in KEY_ERRORS:
+                    # 이전 키 오류의 항목별 15분 예약만 풀고 배치 간격·실제 실패 횟수는 유지한다.
+                    item.pop('retry_at', None)
+                    item.pop('last_error', None)
             if state.get('next_batch_at') and utc(state['next_batch_at']) > now:
                 return
             def rank(pair):
@@ -138,7 +150,7 @@ class NewsAnalysisQueue:
                 error = 'stored_article_invalid'
             except (RuntimeError, OSError):
                 error = 'analysis_retry'
-            blocked = error in {'llm_budget_limit', 'budget_or_provider_cooldown', 'llm_in_progress'}
+            blocked = error in KEY_ERRORS | {'llm_budget_limit', 'budget_or_provider_cooldown', 'llm_in_progress'}
             terminal = error in {'stored_article_missing', 'stored_article_invalid', 'stale_article',
                                  'invalid_timestamp', 'unverified_article_identity', 'primary_source_unverified',
                                  'ticker_not_in_article_symbols', 'article_body_missing', 'title_only_article'}
@@ -149,13 +161,16 @@ class NewsAnalysisQueue:
                 if not blocked:
                     stored['attempts'] += 1
                 stored['last_error'] = error
-                if not error or terminal or stored['attempts'] >= MAX_ATTEMPTS:
+                if not error or terminal or (not blocked and stored['attempts'] >= MAX_ATTEMPTS):
                     state['items'].pop(key)
                     state['done'][key] = stored['expires_at']
                     name = 'analyzed' if not error else 'excluded'
                     state['counts'][name] = state['counts'].get(name, 0) + 1
                 if blocked:
-                    state['next_batch_at'] = (current + timedelta(minutes=15)).isoformat()
+                    wait = timedelta(seconds=BATCH_SECONDS) if error in KEY_ERRORS else timedelta(minutes=15)
+                    state['next_batch_at'] = (current + wait).isoformat()
+                    if error in KEY_ERRORS:
+                        state['key_wait'] = error
             self._change(finish, current)
             if blocked:
                 break
@@ -166,5 +181,6 @@ class NewsAnalysisQueue:
         return {'phase': session_phase(now), 'updated_at': state.get('updated_at'),
                 'day': state.get('day'), 'pending': len(state.get('items', {})),
                 'counts': state.get('counts', {}), 'next_batch_at': state.get('next_batch_at'),
+                'key_wait': state.get('key_wait'),
                 'batch_size': BATCH_SIZE, 'batch_seconds': BATCH_SECONDS,
                 'max_pending': MAX_PENDING}

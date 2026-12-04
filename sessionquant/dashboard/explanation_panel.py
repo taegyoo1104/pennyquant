@@ -156,6 +156,8 @@ def explanation_status(view):
         'POSTCLOSE': '정규장이 끝나 새 AI 브리핑을 쉬고 있습니다. 다음 정규장에 다시 준비합니다.',
         'SESSION_WAIT': '정규장 일정 확인 대기 · 정규장 시간이 확인되면 새 AI 브리핑을 준비합니다.',
         'NO_KEY': 'AI 연결 설정이 필요합니다.',
+        'GENERATING': 'AI 브리핑을 생성하고 있습니다.',
+        'RETRY_WAIT': '이전 AI 요청의 재시도 간격을 기다립니다.',
         'DAILY_LIMIT': '오늘의 AI 설명 횟수를 모두 사용했습니다. 한국시간 오전 9시에 한도가 초기화되며, 새 브리핑은 이후 정규장에 준비합니다.',
         'INVALID_RESPONSE': '새 AI 답변을 검증하지 못했습니다.',
         'AUDIT_UNAVAILABLE': 'AI 호출 기록을 읽지 못했습니다.',
@@ -241,10 +243,12 @@ def render_explanation_summary(view):
     st.markdown('<div class="sq-ai"><h3>AI 브리핑</h3>'+content+'<small>'+escape(detail)+'</small></div>', unsafe_allow_html=True)
     if budget_caption(view):
         st.caption(budget_caption(view))
-    if view.get('briefing_separate_schedule') and view.get('next_attempt_at') and view.get('status') not in SESSION_WAITS:
+    if ((view.get('briefing_separate_schedule') or view.get('status') == 'RETRY_WAIT') and view.get('next_attempt_at')
+            and view.get('status') not in SESSION_WAITS | {'NO_KEY', 'GENERATING'}):
         st.caption('다음 요청 가능 · '+timestamp(view['next_attempt_at'])+' · 정규장에 새 자료가 있을 때 갱신합니다.')
     if saved and view.get('status') != 'SUCCEEDED':
-        st.caption('새 분석 대기 · '+explanation_status(view)+' 위 내용은 이전 분석 시점의 설명입니다.')
+        prefix = '새 분석 진행 중 · ' if view.get('status') == 'GENERATING' else '새 분석 대기 · '
+        st.caption(prefix+explanation_status(view)+' 위 내용은 이전 분석 시점의 설명입니다.')
     if saved and missing_strategy_decision(saved):
         st.caption('전략 판단 기록이 없어 해당 부분은 AI의 원인 추정 대신 기록 상태를 표시합니다.')
     elif saved and unavailable_strategy_decision(saved):
