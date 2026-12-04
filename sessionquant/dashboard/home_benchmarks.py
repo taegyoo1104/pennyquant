@@ -284,6 +284,11 @@ def render_live_benchmarks(path, *, refresh=True):
     from .shared_read import read_page
     @st.fragment(run_every=2 if refresh else None)
     def chart():
+        import os
+        from .access import is_admin
+        if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL' and not is_admin():
+            # 독립 갱신에서도 만료된 계좌 화면을 지우고 공개 화면으로 돌아간다.
+            st.rerun(scope='app')
         data=read_page(path,page='대시보드',panel='benchmarks')
         if data.error:
             st.caption('시장 흐름 연결을 확인하고 있어요. 다음 갱신 때 다시 확인합니다.')

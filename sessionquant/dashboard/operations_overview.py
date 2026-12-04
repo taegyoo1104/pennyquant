@@ -1,4 +1,4 @@
-"""모의매매 홈: 현재 상태·자산·수익률과 보유 장부를 요약한다."""
+"""전략 홈: 모의·실계좌의 현재 상태·자산·수익률을 같은 구성으로 표시한다."""
 from datetime import datetime, timezone
 from html import escape
 
@@ -10,6 +10,11 @@ def _count(value):
     return str(value) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else '—'
 
 
+def _execution_mode(data):
+    from .overview import live_strategy_view
+    return 'live' if live_strategy_view(data) else 'paper'
+
+
 def home_focus(data, view, now):
     """이전 감시목록을 엔진의 현재 하트비트 표시보다 오래 유효한 것으로 표시하지 않는다."""
     from .home_cards import focus_cards
@@ -19,11 +24,13 @@ def home_focus(data, view, now):
         return closed_focus_cards(data.close_display, data.watchlist_state, view['quotes'], now)
     engine = data.engine_state
     age = age_seconds(engine.get('heartbeat'), now)
-    online = engine.get('mode') == 'paper' and engine.get('armed') and age is not None and age <= 60
+    execution_mode = _execution_mode(data)
+    online = engine.get('mode') == execution_mode and engine.get('armed') and age is not None and age <= 60
     state = data.watchlist_state
     if not online:
         state = {**state, 'status': 'UNKNOWN'}
-    return focus_cards(state, data.context.get('strategy_lab'), quotes=view['quotes'], now=now)
+    return focus_cards(state, data.context.get('strategy_lab'), quotes=view['quotes'], now=now,
+                       execution_mode=execution_mode)
 
 
 def operation_cards(data, view, now=None):
@@ -31,7 +38,7 @@ def operation_cards(data, view, now=None):
     now = now or datetime.now(timezone.utc)
     engine = data.engine_state
     age = age_seconds(engine.get('heartbeat'), now)
-    online = bool(engine.get('mode')=='paper' and engine.get('armed') and age is not None and age <= 60)
+    online = bool(engine.get('mode') == _execution_mode(data) and engine.get('armed') and age is not None and age <= 60)
     fresh = []
     for row in view['quotes'].values():
         received = age_seconds(row.get('received_at'), now)
@@ -132,17 +139,21 @@ def render_operations(data, view, path, *, panel=None):
     from ..trading_controls import render_controls
     from .labels import market_hours_label
     from .overview import link
+    from .access import is_admin, can_browse, shared_dashboard
 
+    live = _execution_mode(data) == 'live'
+    if live and not is_admin():
+        st.info('계좌·매매 정보는 관리자 로그인 후 확인할 수 있습니다.')
+        return
     if panel == 'news':
         render_home_news(data)
         return
     now = datetime.now(timezone.utc)
     st.markdown('<div class="sq-hero"><div><h1>SESSIONQUANT</h1>'
         '<p>'+escape(market_hours_label(now))+'</p></div>'
-        '<span class="sq-pill">모의매매</span></div>', unsafe_allow_html=True)
+        '<span class="sq-pill">'+('실계좌' if live else '모의매매')+'</span></div>', unsafe_allow_html=True)
     from .session_hours import session_hours_html
     st.markdown(session_hours_html(now), unsafe_allow_html=True)
-    from .access import is_admin, can_browse, shared_dashboard
     if not is_admin():
         st.caption('공개 조회 · 실제 시세 기반 모의매매')
         if shared_dashboard():
@@ -181,10 +192,14 @@ def render_operations(data, view, path, *, panel=None):
                 st.metric(card['label'], card['value'], help=card.get('help'))
                 # 간결한 홈 화면에서도 저장된 기록과 실시간 데이터를 구분한다.
                 st.caption(card['detail'])
-        summary[2].metric('모의 총자산',usd(account.get('equity')),help='마지막 저장 장부 기준입니다. 새 시세를 받기 전에는 이전 평가가 남아 있을 수 있습니다.')
+        summary[2].metric('전략 총자산' if live else '모의 총자산', usd(account.get('equity')),
+            help=('이 실계좌 전략의 배정 자금과 확인된 체결 기준이며 계좌 전체 자산과 다릅니다. ' if live else '')+
+                 '마지막 저장 장부 기준입니다. 새 시세를 받기 전에는 이전 평가가 남아 있을 수 있습니다.')
         summary[3].metric('매수 가능 금액',usd(cash-reserved) if cash is not None and reserved is not None else '—')
         from .home_returns import render_account_returns
-        render_account_returns(summary[4:],data.state,account,now)
+        render_account_returns(summary[4:],data.state,account,now,execution_mode='live' if live else 'paper')
+    if live:
+        st.caption('전략 배정 자금 기준 · 증권사에서 확인한 체결만 반영 · 미체결 매수 예약금은 매수 가능 금액에서 제외')
 
     from .home_benchmarks import render_benchmarks, render_live_benchmarks
     if panel == 'live':
@@ -217,27 +232,30 @@ def render_operations(data, view, path, *, panel=None):
         st.caption('눌림목 전략 · 상승 → 잠시 조정 → 반등 확인 순서로 살펴봅니다. 조건을 충족해도 주문 제한에 따라 기다릴 수 있습니다.')
     from .symbol_detail import render_symbol_details
     render_symbol_details(data, focus, path, now=now)
-    st.markdown('<div class="sq-section"><h2>보유 종목</h2><p>모의 장부 기준</p></div>', unsafe_allow_html=True)
+    st.markdown('<div class="sq-section"><h2>보유 종목</h2><p>'+
+        ('증권사 체결을 확인한 전략 보유분' if live else '모의 장부 기준')+'</p></div>', unsafe_allow_html=True)
     if view['positions']:
         holdings = ''.join('<div class="sq-holding"><strong>'+escape(str(r['종목']))+'</strong>'
             '<span>평가액 '+escape(r['평가액'])+'</span><span>평가 손익 '+escape(r['평가 손익'])+' ('+escape(r['평가 수익률'])+')</span></div>'
             for r in view['positions'])
         st.markdown('<div class="sq-holdings">'+holdings+'</div>', unsafe_allow_html=True)
     else:
-        st.markdown('<div class="sq-empty">아직 보유 종목이 없습니다. 정한 조건이 맞으면 모의 주문을 냅니다.</div>', unsafe_allow_html=True)
+        st.markdown('<div class="sq-empty">아직 보유 종목이 없습니다. '+
+            ('전략 조건과 주문 검사를 통과하면 실제 주문을 냅니다.' if live else '정한 조건이 맞으면 모의 주문을 냅니다.')+
+            '</div>', unsafe_allow_html=True)
     fills=data.tables.get('executions',[])
     if fills:
         latest=max(fills,key=lambda r:str(r.get('timestamp') or r.get('filled_at') or ''))
         side={'buy':'매수', 'sell':'매도'}.get(str(latest.get('side')).lower(), '방향 미확인')
-        st.caption('최근 모의 체결 · '+str(latest.get('symbol','—'))+' '+side+' · '+timestamp(latest.get('timestamp') or latest.get('filled_at')))
+        st.caption(('최근 증권사 확인 체결' if live else '최근 모의 체결')+' · '+str(latest.get('symbol','—'))+' '+side+' · '+timestamp(latest.get('timestamp') or latest.get('filled_at')))
         if str(latest.get('side')).lower()=='sell':
             from .trade_reasons import execution_reasons
             explained=execution_reasons([latest],orders=data.tables.get('orders',[]),state=data.state)[0]
             st.caption('매도 이유: '+explained['매도 이유'])
     else:
-        st.caption('조회 범위에 모의 체결 기록이 없습니다.')
+        st.caption('조회 범위에 '+('실계좌' if live else '모의')+' 체결 기록이 없습니다.')
     from .trade_cards import render_trade_history
-    render_trade_history(data, path=path)
+    render_trade_history(data, path=path, execution_mode='live' if live else 'paper')
     if not can_browse():
         if panel is None:
             render_home_news(data)

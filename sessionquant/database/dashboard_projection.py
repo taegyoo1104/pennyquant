@@ -10,7 +10,7 @@ STATE = {
     **dict.fromkeys(('environment', 'synthetic', 'strategy', 'last_time', 'candidate_selection')),
     **ACCOUNT,
     'account': ACCOUNT,
-    'broker': {**ACCOUNT, 'account': ACCOUNT},
+    'broker': {**ACCOUNT, 'account': ACCOUNT, 'mode': None, 'account_seq': None},
     'portfolio': {**ACCOUNT, 'account': ACCOUNT},
 }
 ORDER = {**dict.fromkeys(('client_id', 'symbol', 'side', 'reason')),

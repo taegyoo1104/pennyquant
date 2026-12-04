@@ -29,6 +29,45 @@ def test_fresh_receipts_and_ready_selection_have_distinct_scopes():
     assert cards[2]['value']=='기록 없음' and cards[3]['value']=='기록 없음'
 
 
+def test_live_strategy_receipts_require_live_engine_and_current_heartbeat():
+    data = ready_data()
+    data.context = {'environment':'LIVE_LOCAL', 'execution_mode':'live', 'strategy':'pullback_simple'}
+    data.engine_state['mode'] = 'live'
+    view = build_view(data, NOW)
+    assert operation_cards(data, view, NOW)[0]['value'] == '최근 수신'
+    data.engine_state['mode'] = 'paper'
+    assert operation_cards(data, view, NOW)[0]['value'] == '연결 미확인'
+    data.engine_state.update(mode='live', heartbeat=(NOW-timedelta(seconds=61)).isoformat())
+    assert operation_cards(data, view, NOW)[0]['value'] == '연결 미확인'
+
+
+def test_live_focus_preserves_approval_as_distinct_from_broker_execution():
+    from test_home_cards import snapshots, NOW as FOCUS_NOW
+    state, assessment = snapshots()
+    assessment['rows'][0]['order_status'] = 'APPROVED'
+    data = ready_data()
+    data.context = {'environment':'LIVE_LOCAL', 'execution_mode':'live', 'strategy':'pullback_simple',
+                    'strategy_lab':assessment}
+    data.engine_state.update(mode='live', heartbeat=FOCUS_NOW.isoformat())
+    data.watchlist_state = state
+    card = home_focus(data, build_view(data, FOCUS_NOW), FOCUS_NOW)[0]
+    assert card['monitored'] and card['stage_fresh']
+    assert card['explanation'] == '실계좌 주문 판단 승인 · 증권사 체결은 별도로 확인해요.'
+    assert data.watchlist_state['status'] == 'VALID'
+
+
+@pytest.mark.parametrize('panel', [None, 'live', 'news'])
+def test_live_component_does_not_render_private_content_without_login(monkeypatch, panel):
+    from sessionquant.dashboard.operations_overview import render_operations
+    notices = []
+    monkeypatch.setattr('sessionquant.dashboard.access.is_admin', lambda: False)
+    monkeypatch.setattr('streamlit.info', notices.append)
+    data = DashboardData(context={'environment':'LIVE_LOCAL', 'execution_mode':'live', 'strategy':'pullback_simple'})
+    # 접근 거절 뒤에는 장부·뉴스 필드를 읽거나 저장소를 열지 않는다.
+    render_operations(data, {}, '/does-not-exist', panel=panel)
+    assert notices == ['계좌·매매 정보는 관리자 로그인 후 확인할 수 있습니다.']
+
+
 def test_home_focus_count_excludes_expired_saved_focus():
     data=ready_data()
     data.watchlist_state.update(focus_count=3,items=[

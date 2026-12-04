@@ -149,7 +149,7 @@ def render_overview(data,view,path,usage_path=None,usage_environment=None):
     import streamlit as st
     from .storage_health import render_storage_health
     render_storage_health(st)
-    if view['environment']=='PAPER_LOCAL':
+    if view['environment']=='PAPER_LOCAL' or live_strategy_view(data):
         from .operations_overview import render_operations
         return render_operations(data,view,path)
     return render_account_overview(data,view,path,usage_path,usage_environment)

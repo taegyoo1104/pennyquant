@@ -387,16 +387,17 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
     view=build_view(data)
     from sessionquant.dashboard.overview import live_strategy_view
     strategy_live = live_strategy_view(data)
+    strategy_home = view['environment'] == 'PAPER_LOCAL' or strategy_live
     show_benchmarks = data.context.get('benchmark_collection_enabled') is not False
-    if page == '대시보드' and panel == 'news' and not data.error and view['environment'] != 'PAPER_LOCAL':
+    if page == '대시보드' and panel == 'news' and not data.error and not strategy_home:
         return
-    if page == '대시보드' and panel == 'live' and not data.error and view['environment'] != 'PAPER_LOCAL':
-        # 실계좌 조회 홈은 기존 표시 범위를 유지한다.
+    if page == '대시보드' and panel == 'live' and not data.error and not strategy_home:
+        # 계좌 조회 전용 홈은 기존 표시 범위를 유지한다. 전략 홈은 구역별 조회만 사용한다.
         data=read_page(path,page=page)
         view=build_view(data)
     account=view['account']
     from sessionquant.dashboard.labels import label
-    if page != '대시보드' or view['environment']!='PAPER_LOCAL':
+    if page != '대시보드' or not strategy_home:
         st.caption(f"{label(view['environment'])} · 마지막 시세 {view['last_event']}")
     if data.error:
         st.error(data.error)
@@ -413,7 +414,7 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
             st.info(' · '.join(missing)+' · 조회 미완료')
         return not missing
     if view['synthetic']: st.warning('합성 데이터 데모 · 실제 시장 성과가 아닙니다.')
-    if page == '대시보드' and view['environment'] != 'PAPER_LOCAL' and panel != 'news' and available('watchlist_state'):
+    if page == '대시보드' and not strategy_home and panel != 'news' and available('watchlist_state'):
         from sessionquant.dashboard.focus_summary import render_focus_summary
         render_focus_summary(data.watchlist_state,data.context.get('strategy_lab'))
     if data.context.get('strategy')=='pullback_simple' and page != '대시보드' and panel != 'news':
@@ -433,7 +434,7 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
                     '매매 판단 기록을 기다립니다.')
 
 
-    if (page == '뉴스·LLM' or (page == '대시보드' and view['environment'] != 'PAPER_LOCAL')) and panel != 'live':
+    if (page == '뉴스·LLM' or (page == '대시보드' and not strategy_home)) and panel != 'live':
         from sessionquant.dashboard.explanation_panel import render_explanation
         render_explanation(data.strategy_explanation)
     if strategy_live and page != '대시보드':
@@ -444,7 +445,7 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
         if page=='시스템·설정':
             st.caption('실제 계좌 권한은 확인하지 않습니다. 소수점 거래와 미확인 거래정지·기업행동, 거래량 비교 조건은 모의 가정으로 기록합니다.')
     if page=='대시보드':
-        if panel is not None and view['environment'] == 'PAPER_LOCAL':
+        if panel is not None and strategy_home:
             from sessionquant.dashboard.operations_overview import render_operations
             render_operations(data,view,path,panel=panel)
         else:
