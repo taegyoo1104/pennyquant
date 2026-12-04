@@ -197,7 +197,7 @@ render_account_overview(data, build_view(data), {str(tmp_path/'missing.db')!r})
 
 @pytest.mark.parametrize('entrypoint', ['render_dashboard', 'main'])
 def test_live_login_caption_and_unauthenticated_page_do_not_read_or_label_paper(monkeypatch, entrypoint):
-    from sessionquant.dashboard import access, shared_read, public_view
+    from sessionquant.dashboard import access, shared_read, public_view, live_public
     monkeypatch.setenv('SQ_ENVIRONMENT', 'LIVE_LOCAL')
     monkeypatch.setenv('SQ_DASHBOARD_ACCESS', 'admin')
     monkeypatch.setenv('SQ_DASHBOARD_ADMIN_HASH', access.password_hash('live dashboard test password'))
@@ -205,6 +205,7 @@ def test_live_login_caption_and_unauthenticated_page_do_not_read_or_label_paper(
         pytest.fail('로그인 전에 실계좌 장부를 조회하면 안 됩니다.')
     monkeypatch.setattr(shared_read, 'read_page', forbidden)
     monkeypatch.setattr(public_view, 'snapshot', forbidden)
+    monkeypatch.setattr(live_public, 'read_public_data', lambda *args, **kwargs: {'connected': True})
     source = '''
 from sessionquant.dashboard.access import render_login
 from sessionquant.dashboard.session_app import render_dashboard
@@ -216,9 +217,9 @@ main()
 '''
     app = AppTest.from_string(source).run(timeout=15)
     assert not app.exception
-    assert any('실계좌 관리' in row.value for row in app.caption)
-    assert any('관리자 로그인 후' in row.value for row in app.info)
-    assert not any('모의' in row.value or '공개 조회' in row.value for row in app.caption)
+    assert any('계좌·매매 관리' in row.value for row in app.caption)
+    assert any('공개 시장 정보' in row.value for row in app.caption)
+    assert not any('모의' in row.value for row in app.caption)
 
 
 @pytest.mark.parametrize('replacement', [None, {'run_id': 'new-run'}, {'account_seq': 8}, {'mode': 'paper'}])

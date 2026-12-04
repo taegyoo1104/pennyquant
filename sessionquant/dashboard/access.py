@@ -110,7 +110,7 @@ def render_login():
             st.session_state.pop(_GRANT, None)
             st.rerun()
         return
-    st.caption('실계좌 관리 · 관리자 로그인 필요' if actual else '공개 조회 · 실제 시세 기반 모의매매')
+    st.caption('시장 정보 공개 · 계좌·매매 관리는 관리자 로그인 후 이용' if actual else '공개 조회 · 실제 시세 기반 모의매매')
     with st.expander('관리자 로그인'):
         if not credential():
             st.info('관리자 접속이 아직 설정되지 않았습니다.')

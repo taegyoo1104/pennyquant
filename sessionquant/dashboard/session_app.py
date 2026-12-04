@@ -356,11 +356,15 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
                      panel=None, styled=False) -> None:
     import streamlit as st
     from sessionquant.dashboard.overview import PAGES, render_overview, render_system, render_strategies, style
-    from sessionquant.dashboard.access import can_browse
+    from sessionquant.dashboard.access import can_browse, is_admin
+    if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL' and not is_admin():
+        if st.session_state.pop('_sq_live_private_view', False):
+            # 인증이 만료된 조각 갱신은 앱 전체를 다시 그려 이전 계좌 화면도 제거한다.
+            st.rerun()
+        from sessionquant.dashboard.live_public import render_live_public
+        render_live_public(path, selected_page=selected_page)
+        return
     if not can_browse():
-        if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL':
-            st.info('실계좌 화면은 관리자 로그인 후 확인할 수 있습니다.')
-            return
         from sessionquant.dashboard.public_view import render_public
         render_public(path)
         return
@@ -674,16 +678,19 @@ def main() -> None:
     parser.add_argument("--db", default=os.getenv("SQ_DB", "data/sessionquant-paper-local.db"))
     args, _ = parser.parse_known_args()
     st.set_page_config(page_title="SessionQuant · S&P 500 장중매매", page_icon="◈", layout="wide")
-    from sessionquant.dashboard.access import render_login, can_browse
+    from sessionquant.dashboard.access import render_login, can_browse, is_admin
     with st.sidebar:
         render_login()
+    if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL' and not is_admin():
+        from sessionquant.dashboard.live_public import render_live_public
+        render_live_public(Path(args.db))
+        return
     if not can_browse():
-        if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL':
-            st.info('실계좌 화면은 관리자 로그인 후 확인할 수 있습니다.')
-            return
         from sessionquant.dashboard.public_view import render_public
         render_public(Path(args.db))
         return
+    if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL':
+        st.session_state['_sq_live_private_view'] = True
     from sessionquant.dashboard.navigation import restore_navigation, remember_navigation
     restore_navigation(st.query_params, st.session_state)
     from sessionquant.dashboard.overview import PAGES, style
