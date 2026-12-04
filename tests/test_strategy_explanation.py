@@ -297,7 +297,7 @@ async def test_schedule_success_without_saved_content_does_not_suppress_recovery
         return httpx.Response(200,json=response(data))
     original_set=repo.set_control
     def failed_publish(key,value):
-        if key==VIEW:
+        if key==VIEW and value.get('status')=='SUCCEEDED':
             raise OSError('interrupted view write')
         return original_set(key,value)
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
@@ -306,7 +306,7 @@ async def test_schedule_success_without_saved_content_does_not_suppress_recovery
         monkeypatch.setattr(repo,'set_control',failed_publish)
         with pytest.raises(OSError,match='interrupted view write'):
             await StrategyExplainer(repo,analyzer,config).refresh(data,clock[0])
-        assert repo.get_control(STATE).get('success_key') and repo.get_control(VIEW) is None
+        assert repo.get_control(STATE).get('success_key') and repo.get_control(VIEW)['status']=='GENERATING'
         monkeypatch.setattr(repo,'set_control',original_set)
         service=StrategyExplainer(repo,analyzer,config)
         clock[0]+=timedelta(seconds=1)

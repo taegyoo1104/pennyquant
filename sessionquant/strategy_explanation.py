@@ -194,6 +194,7 @@ class StrategyExplainer:
         self.repo,self.analyzer=repo,analyzer
         self.settings=ExplanationSettings(**(settings or {}))
         self.state=repo.get_control(STATE,{})
+        self._generation_in_progress = False
 
     def _publish(self, result):
         # 갱신 실패와 프로세스 재시작에도 성공한 설명 하나와 그 근거·시각을
@@ -203,8 +204,29 @@ class StrategyExplainer:
             saved = previous if previous.get('status') == 'SUCCEEDED' else previous.get('last_success', {})
             if saved.get('status') == 'SUCCEEDED':
                 result['last_success'] = {k:v for k,v in saved.items() if k != 'last_success'}
+        else:
+            result.pop('last_success', None)
         self.repo.set_control(VIEW, result)
         return result
+
+    @staticmethod
+    def _previous_attempt(view):
+        if view.get('status') in {'PREOPEN', 'POSTCLOSE', 'SESSION_WAIT'}:
+            return view.get('previous_attempt') or {}
+        return view
+
+    @classmethod
+    def _legacy_missing_key_attempt(cls, state, view):
+        """옛 버전이 키 없이 기록한 시각과 화면이 정확히 일치할 때만 복구한다."""
+        attempt = cls._previous_attempt(view)
+        if ('last_attempt_kind' in state or attempt.get('status') != 'NO_KEY'
+                or attempt.get('llm_call_ids') or not state.get('last_attempt_at')
+                or not attempt.get('as_of')):
+            return False
+        try:
+            return utc(attempt['as_of']) == utc(state['last_attempt_at'])
+        except (ValueError, TypeError, AttributeError):
+            return False
 
     def _publish_session_wait(self, now, bounds):
         """AI 재시도나 이전 실패 시각 갱신 없이 예정된 일시 중지를 설명한다."""
@@ -215,8 +237,7 @@ class StrategyExplainer:
             return
         result = {'status':status, 'as_of':now.isoformat(), 'opens_at':opens_at,
                   'role':'EXPLANATION_ONLY', 'live_orders_enabled':False}
-        attempt = (previous.get('previous_attempt') or {}) if previous.get('status') in {
-            'PREOPEN','POSTCLOSE','SESSION_WAIT'} else previous
+        attempt = self._previous_attempt(previous)
         if attempt.get('status') and attempt['status'] != 'SUCCEEDED':
             result['previous_attempt'] = {key:attempt[key] for key in ('status','as_of','limit_reason') if key in attempt}
         self._publish(result)
@@ -241,28 +262,51 @@ class StrategyExplainer:
                 return self._publish({k:v for k,v in saved.items() if k!='last_success'})
             return None
         separate = getattr(self.analyzer.settings,'briefing_separate_schedule',False)
-        if state.get('last_attempt_at'):
-            next_at = utc(state['last_attempt_at'])+timedelta(seconds=self.settings.min_interval_seconds)
-            if now < next_at:
-                if separate and previous.get('next_attempt_at') != next_at.isoformat():
-                    self._publish({**previous,'status':previous.get('status','PENDING'),
-                        'briefing_separate_schedule':True,'next_attempt_at':next_at.isoformat()})
-                return None
-        attempts=state.get('attempts',0) if state.get('day')==now.date().isoformat() else 0
-        self.state={**state,'day':now.date().isoformat(),'last_attempt_at':now.isoformat(),'attempts':attempts}
         result={'status':'PENDING','as_of':data['as_of'],'input_hash':key,'synthetic_inputs':data['synthetic'],
                 'model':self.analyzer.settings.primary_model,'llm_call_ids':[],
                 'role':'EXPLANATION_ONLY','live_orders_enabled':False,'facts':data}
         if separate:
-            result.update(briefing_separate_schedule=True,
-                next_attempt_at=(now+timedelta(seconds=self.settings.min_interval_seconds)).isoformat())
-        if self.settings.max_attempts_per_day is not None and attempts>=self.settings.max_attempts_per_day:result['status']='DAILY_LIMIT'
-        elif not self.analyzer.api_key:result['status']='NO_KEY'
-        else:
-            self.state['attempts']=attempts+1
-        self.repo.set_control(STATE,self.state)
-        if result['status']!='PENDING':
+            result['briefing_separate_schedule'] = True
+        # 키 확인은 유료 요청이 아니다. 재시작 뒤 새 키를 바로 확인할 수 있게
+        # 요청 간격·횟수를 갱신하지 않고, 같은 안내도 매 순환마다 저장하지 않는다.
+        if not self.analyzer.api_key:
+            if previous.get('status') == 'NO_KEY':
+                return None
+            result['status'] = 'NO_KEY'
             return self._publish(result)
+        recover_missing_key = self._legacy_missing_key_attempt(state, previous)
+        if state.get('last_attempt_at') and not recover_missing_key:
+            next_at = utc(state['last_attempt_at'])+timedelta(seconds=self.settings.min_interval_seconds)
+            if now < next_at:
+                missing_key_view = self._previous_attempt(previous).get('status') == 'NO_KEY'
+                interrupted = (self._previous_attempt(previous).get('status') == 'GENERATING'
+                               and not self._generation_in_progress)
+                if missing_key_view or interrupted or (separate and previous.get('next_attempt_at') != next_at.isoformat()):
+                    self._publish({**previous,'status':'RETRY_WAIT' if missing_key_view or interrupted else previous.get('status','PENDING'),
+                        'briefing_separate_schedule':separate,'next_attempt_at':next_at.isoformat()})
+                return None
+        attempts=state.get('attempts',0) if state.get('day')==now.date().isoformat() else 0
+        if self.settings.max_attempts_per_day is not None and attempts>=self.settings.max_attempts_per_day:
+            if previous.get('status') == 'DAILY_LIMIT':
+                return None
+            result['status'] = 'DAILY_LIMIT'
+            return self._publish(result)
+        # 화면 저장이 실패해 이전 NO_KEY가 남더라도 이 예약을 키 미설정 기록으로
+        # 오인하지 않는다. 예산 원장의 실제 요청 시각과 비용도 그대로 유지한다.
+        self.state={**state,'day':now.date().isoformat(),'last_attempt_at':now.isoformat(),
+                    'last_attempt_kind':'generation','attempts':attempts+1}
+        self.repo.set_control(STATE,self.state)
+        result['status'] = 'GENERATING'
+        if separate:
+            result['next_attempt_at'] = (now+timedelta(seconds=self.settings.min_interval_seconds)).isoformat()
+        self._generation_in_progress = True
+        try:
+            self._publish(dict(result))
+            return await self._generate(data, result, key)
+        finally:
+            self._generation_in_progress = False
+
+    async def _generate(self, data, result, key):
         metadata={'logical_analysis_id':key,'source_kind':'strategy_snapshot','prompt_version':VERSION,
                   'content_hash':key,'article_id':'strategy-snapshot:'+key,'role':'EXPLANATION_ONLY'}
         try:

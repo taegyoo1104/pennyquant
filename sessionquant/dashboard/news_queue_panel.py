@@ -21,6 +21,9 @@ def queue_summary(status, now=None):
     details = {'PREMARKET': '장전에는 수집·저장·중복 정리만 하고, AI 분석은 개장 후 시작합니다.',
                'REGULAR': '보유·집중 종목과 최신 뉴스를 우선해 최소 5분 간격으로 최대 3건씩 분석합니다.',
                'CLOSED': '정규장 밖에서는 새 AI 분석을 요청하지 않습니다.'}
+    if fresh and phase == 'REGULAR' and queue.get('key_wait') in ('llm_key_missing', 'llm_key_format'):
+        titles['REGULAR'] = 'AI 연결 설정 대기'
+        details['REGULAR'] = '기사 유효기간이 남은 뉴스는 대기 목록에 보관하고, 키 설정 적용 후 정규장에 순차 분석합니다.'
     return {'title': titles[phase] if fresh else '마지막 뉴스 준비 기록',
             'detail': details[phase], 'pending': queue.get('pending', 0),
             'received': counts.get('received', 0), 'duplicates': counts.get('duplicates', 0),
