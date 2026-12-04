@@ -1,4 +1,4 @@
-"""홈 대시보드용으로 이스케이프 처리한 읽기 쉬운 모의 체결 카드이다."""
+"""홈 대시보드용으로 이스케이프 처리한 읽기 쉬운 체결 카드이다."""
 from html import escape
 
 from .instrument_names import korean_name
@@ -20,7 +20,7 @@ STYLE = '''<style>
 </style>'''
 
 
-def trade_cards_html(rows):
+def trade_cards_html(rows, *, execution_mode='paper'):
     cards = []
     for row in rows:
         side = str(row.get('side', '')).lower()
@@ -31,7 +31,9 @@ def trade_cards_html(rows):
         quantity = format(qty, 'f').rstrip('0').rstrip('.') if qty is not None and '.' in format(qty, 'f') else str(qty) if qty is not None else '—'
         amount = usd(qty * price) if qty is not None and price is not None else '—'
         reason = ('<div class="sq-trade-reason">매도 이유 · ' + escape(row.get('매도 이유', '기록 없음')) + '</div>') if side == 'sell' else ''
-        if row.get(side+'_fill_timing')=='submission_quote':
+        if execution_mode == 'live':
+            reason += '<div class="sq-trade-reason">증권사 확인 체결</div>'
+        elif row.get(side+'_fill_timing')=='submission_quote':
             reason+='<div class="sq-trade-reason">'+escape(fill_timing_label(row))+'</div>'
         cards.append('<article class="sq-trade"><div class="sq-trade-top">'
                      f'<span class="sq-trade-badge {css}">{badge}</span>'
@@ -42,15 +44,20 @@ def trade_cards_html(rows):
     return STYLE + '<div class="sq-trades">' + ''.join(cards) + '</div>'
 
 
-def render_trade_history(data, path=None):
+def render_trade_history(data, path=None, *, execution_mode='paper'):
     import streamlit as st
     from .trade_pages import MAX_PAGES, PAGE_SIZE, trade_page
     rows = execution_reasons(data.tables.get('executions', []), orders=data.tables.get('orders', []), state=data.state)
-    st.markdown(f'<div class="sq-section"><h2>매매 기록</h2><p>모의 체결 · 조회된 {len(rows):,}건 · 체결 금액은 수수료 제외</p></div>', unsafe_allow_html=True)
+    kind = '증권사 확인 체결' if execution_mode == 'live' else '모의 체결'
+    st.markdown(f'<div class="sq-section"><h2>매매 기록</h2><p>{kind} · 조회된 {len(rows):,}건 · 체결 금액은 수수료 제외</p></div>', unsafe_allow_html=True)
     st.caption(f'최신순 · 페이지당 {PAGE_SIZE}건 · 최대 {MAX_PAGES}페이지({PAGE_SIZE * MAX_PAGES}건) 표시')
-    page = trade_page(rows, kind='executions', source_count=len(rows), scope='home')
+    if execution_mode == 'live' and not rows:
+        st.info('현재 실계좌 전략 장부에서 조회된 체결 기록이 없습니다.')
+        page = []
+    else:
+        page = trade_page(rows, kind='executions', source_count=len(rows), scope='home')
     if page:
-        st.markdown(trade_cards_html(page), unsafe_allow_html=True)
+        st.markdown(trade_cards_html(page, execution_mode=execution_mode), unsafe_allow_html=True)
     if path is not None:
         from .order_timeline import render_order_timeline
         render_order_timeline(data, path, scope='home')

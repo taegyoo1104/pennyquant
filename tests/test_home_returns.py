@@ -27,6 +27,18 @@ def test_daily_can_be_profitable_while_total_remains_a_loss():
     assert (total['value'],total['tone'])==('-2.00%','loss')
 
 
+def test_live_returns_use_strategy_allocation_without_claiming_whole_account_performance():
+    state = {'broker':{'mode':'live', 'session_date':'2026-11-19', 'settings':{'initial_cash':'100'}}}
+    account = {'equity':'98', 'day_start_equity':'95'}
+    before = deepcopy((state, account))
+    daily, total = account_returns(state, account, NOW, execution_mode='live')
+    assert [daily['value'], total['value']] == ['+3.15%', '-2.00%']
+    assert total['caption'] == '최초 전략 배정 자금 기준'
+    assert '계좌 전체 수익률과 다릅니다' in total['help']
+    assert '모의' not in str((daily, total))
+    assert (state, account) == before
+
+
 @pytest.mark.parametrize('equity,expected,tone',[
     ('102.999','+2.99%','gain'),('97.001','-2.99%','loss'),
     ('100','0.00%','flat'),('99.999','0.00%','flat'),('0','-100.00%','loss'),
