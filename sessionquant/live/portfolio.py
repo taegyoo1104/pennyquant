@@ -14,6 +14,7 @@ from ..portfolio.models import (
     ZERO, FractionalFill, FractionalPosition, PortfolioSettings, aware, decimal, serialize,
 )
 from .broker import FractionalRequest, TERMINAL
+from .order_errors import sanitize_rejection_details
 
 
 CONTROL = 'live_portfolio_v1'
@@ -121,7 +122,8 @@ class LivePortfolioBroker(PaperBroker):
             changed = {}
             for order in self.orders.values():
                 row = {**serialize(order), **serialize(order.intent),
-                       'execution_mode': 'live', 'broker_client_id': broker_id(order.client_id)}
+                       'execution_mode': 'live', 'broker_client_id': broker_id(order.client_id),
+                       'broker_rejection': sanitize_rejection_details(order._order_audit().get('broker_rejection'))}
                 if self._saved_rows.get(('orders', order.client_id)) != row:
                     changed[('orders', order.client_id)] = row
             for fill in self.fills:
@@ -287,6 +289,10 @@ class LivePortfolioBroker(PaperBroker):
                 order.fee = total_fee
                 order.fee_breakdown = {'commission': item.get('commission'), 'tax': item.get('tax')}
                 order._order_audit(create=True)['fees_final'] = fee_known
+                rejection = sanitize_rejection_details(item.get('rejection'))
+                if item['status'] == 'REJECTED' and rejection is not None:
+                    # 기존 상태 복원 형식은 유지하고 수명주기 주석에 제한된 진단만 추가한다.
+                    order._order_audit(create=True)['broker_rejection'] = rejection
                 order.filled_qty, order.filled_notional = qty, amount
                 if item.get('order_id'):
                     order.accepted_at = order.accepted_at or aware(now)

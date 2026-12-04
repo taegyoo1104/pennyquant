@@ -19,6 +19,7 @@ from ..collectors.common import CapabilityUnavailable, DataQualityError
 from ..collectors.toss_market import BASE_URL
 from ..models import symbol_valid, utc
 from ..portfolio.models import decimal
+from .order_errors import capture_rejection_details, sanitize_rejection_details
 
 TERMINAL={'FILLED','CANCELED','REJECTED'}
 ACTIVE={'SUBMITTING','PENDING','PARTIAL_FILLED','PENDING_CANCEL'}
@@ -147,7 +148,8 @@ class FractionalLiveBroker:
                         'status':item['status'].lower(),'amount':request.get('orderAmount'),'qty':request.get('quantity'),
                         'filled_qty':item.get('filled_quantity','0'),'filled_notional':item.get('filled_amount','0'),
                         'fee':item.get('commission'),'tax':item.get('tax'),'broker_order_id':item.get('order_id'),
-                        'created_at':item['created_at'],'execution_mode':'live'})
+                        'created_at':item['created_at'],'execution_mode':'live',
+                        'broker_rejection':sanitize_rejection_details(item.get('rejection'))})
         except BaseException:
             self.failed=True
             self.armed=False
@@ -206,6 +208,9 @@ class FractionalLiveBroker:
         with self._transaction():
             item.update(status=raw['status'],filled_quantity=str(qty),filled_amount=str(amount),
                 commission=commission,tax=tax,filled_at=execution.get('filledAt'))
+            if raw['status'] == 'REJECTED' and not item.get('rejection'):
+                # 주문 상세 명세에는 거절 사유 필드가 없어 원인을 추정하지 않는다.
+                item['rejection'] = sanitize_rejection_details({'stage': 'order_status'})
             if qty and not self.multi_strategy:
                 # 누적 확인을 upsert한다. 재조회·수수료 확정은 체결을 추가 생성하지 않는다.
                 self.repo.record('executions',{'id':'toss:'+item['order_id'],'client_id':cid,
@@ -527,7 +532,8 @@ class FractionalLiveBroker:
                     headers={'Authorization':'Bearer '+token,'X-Tossinvest-Account':str(self.market.account_seq)})
                 # 불명확한 응답을 거절로 추측하지 않는다.
                 if response.status_code in {400,401,403,404,422,429}:
-                    item.update(status='REJECTED',http_status=response.status_code)
+                    item.update(status='REJECTED',http_status=response.status_code,
+                                rejection=capture_rejection_details(response))
                 else:
                     response.raise_for_status(); result=response.json()['result']
                     if (result.get('clientOrderId')!=request.client_order_id or not isinstance(result.get('orderId'),str)

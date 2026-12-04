@@ -91,8 +91,29 @@ def strategy_basis(view):
     return '판단 기록 · '+' / '.join(labels) if labels else ''
 
 
-def explanation_text(view, key):
+def trade_context_notice(view, execution_mode):
+    """예전 AI 문장을 실계좌 체결로 바꾸지 않고 확인 가능한 출처만 사용한다."""
+    facts = view.get('facts')
+    recorded = facts.get('execution_mode') if isinstance(facts, dict) else None
+    if execution_mode == 'live' and recorded != 'live':
+        return '이전 브리핑의 모의·실계좌 구분을 확인할 수 없어 매매 설명을 표시하지 않습니다. 매매 기록에서 체결을 확인하세요.'
+    if execution_mode == 'paper' and recorded == 'live':
+        return '현재 화면과 다른 계좌 종류로 작성된 브리핑입니다. 매매 설명은 해당 계좌의 체결 기록에서 확인하세요.'
+    rows = facts.get('trades') if isinstance(facts, dict) else None
+    if (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+            and rows[0].get('id') == 'trades:none' and rows[0].get('status') == 'NO_RECORDED_FILLS'):
+        return '입력 기준 시점에 기록된 체결이 없습니다. 주문 제출·접수만으로 체결된 것으로 보지 않습니다.'
+    if execution_mode == 'live' and (not isinstance(rows, list) or not rows or any(
+            not isinstance(row, dict) or row.get('execution_mode') != 'live'
+            or row.get('fill_model_version') != 'toss_actual_v1' for row in rows)):
+        return '브리핑 입력에서 증권사 확인 체결을 검증할 수 없습니다. 매매 기록에서 실제 체결을 확인하세요.'
+    return ''
+
+
+def explanation_text(view, key, *, execution_mode=None):
     """내부 코드를 노출하거나 기록 누락 원인을 지어내지 않고 저장된 설명을 표시한다."""
+    if key == 'trades' and (notice := trade_context_notice(view, execution_mode)):
+        return notice
     if key == 'strategy' and missing_strategy_decision(view):
         return '입력 기준 시점에 기록된 전략 판단이 없습니다. 이 기록만으로는 매수 대기 이유를 알 수 없습니다.'
     if key == 'strategy' and (unavailable := unavailable_strategy_decision(view)):
@@ -124,9 +145,9 @@ def explanation_items(text):
     return [re.sub(r'^(?:[-•]|\d+[.)])\s+', '', line) for line in lines]
 
 
-def explanation_section(view, key, title):
+def explanation_section(view, key, title, *, execution_mode=None):
     """홈과 상세 화면에서 공유하는, 이스케이프 처리된 축약 없는 설명이다."""
-    items = explanation_items(explanation_text(view, key))
+    items = explanation_items(explanation_text(view, key, execution_mode=execution_mode))
     if not items:
         return ''
     rows = ''.join('<li>'+escape(item)+'</li>' for item in items)
@@ -221,15 +242,16 @@ def render_previous_attempt(view):
                    ' 현재 한도 상태를 다시 확인한 결과는 아닙니다.')
 
 
-def render_explanation_summary(view):
+def render_explanation_summary(view, *, execution_mode='paper'):
     """갱신 실패를 표시하면서 마지막으로 성공한 설명을 유지한다."""
     from .session_app import timestamp
     view = view or {}
     saved = saved_explanation(view)
     st.markdown('<div class="sq-section"><h2>AI가 읽은 흐름</h2><p>뉴스와 전략을 쉽게 설명합니다</p></div>', unsafe_allow_html=True)
     if saved:
-        content = ''.join(explanation_section(saved, key, title) for key, title in
-                          (('market', '시장 뉴스'), ('strategy', '전략 상태'), ('trades', '최근 모의매매')))
+        trade_title = '최근 실계좌 체결' if execution_mode == 'live' else '최근 모의매매'
+        content = ''.join(explanation_section(saved, key, title, execution_mode=execution_mode) for key, title in
+                          (('market', '시장 뉴스'), ('strategy', '전략 상태'), ('trades', trade_title)))
         content = content or '<p>저장된 설명 본문이 없습니다.</p>'
         detail = '마지막 분석 · 입력 기준 '+timestamp(saved.get('as_of'))
         if saved.get('synthetic_inputs'):
@@ -257,10 +279,11 @@ def render_explanation_summary(view):
     st.caption('AI는 판단을 설명합니다. 매수·매도는 정한 전략과 주문 제한에 따라 결정합니다.')
 
 
-def render_explanation(view):
+def render_explanation(view, *, execution_mode='paper'):
     if not view:return
     from .session_app import timestamp
-    with st.expander('AI 설명 · 시장 / 전략 판단 / 모의 체결',expanded=True):
+    trade_label = '실계좌 체결' if execution_mode == 'live' else '모의 체결'
+    with st.expander('AI 설명 · 시장 / 전략 판단 / '+trade_label,expanded=True):
         if view.get('status')!='SUCCEEDED':
             st.caption(('대기 상태 확인 · ' if view.get('status') in SESSION_WAITS else '새 분석 시도 · 입력 시점 ')+timestamp(view.get('as_of')))
             st.info(explanation_status(view))
@@ -275,7 +298,7 @@ def render_explanation(view):
                    ' · 실제 호출 '+', '.join(view.get('llm_call_ids',[])))
         for key,label in [('market','시장 상황'),('strategy','전략 판단'),('trades','매매 결과')]:
             part=view.get('sections',{}).get(key,{})
-            content = explanation_section(view, key, label)
+            content = explanation_section(view, key, label, execution_mode=execution_mode)
             st.markdown('<div class="sq-ai">'+content+'</div>' if content else '**'+label+'** · 미확인',
                         unsafe_allow_html=True)
             st.caption('근거: '+', '.join(part.get('evidence_ids',[])))

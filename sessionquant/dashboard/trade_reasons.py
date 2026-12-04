@@ -53,6 +53,62 @@ QUOTE_WAIT_REASONS = {
 }
 
 
+LIVE_LOCAL_REJECTIONS = {
+    'live_account_not_ready': '실계좌 준비·매매 시작 확인 필요',
+    'outside_fractional_order_window': '소수점 주문 가능 시간 밖',
+    'amount_step_unsupported': '주문 금액 단위 불일치',
+    'quantity_step_unsupported': '주문 수량 단위 불일치',
+    'account_order_state_unknown': '기존 주문 결과 미확인',
+    'daily_loss_limit': '하루 손실 한도 도달',
+    'below_minimum_order': '최소 주문 금액 미달',
+    'insufficient_cash': '주문 가능 금액 부족',
+    'pending_buy_exists': '같은 종목의 미체결 매수 존재',
+    'exit_pending': '같은 종목의 매도·청산 진행 중',
+    'add_not_allowed': '추가매수 허용 조건 불충족',
+    'position_exists': '이미 보유한 종목',
+    'position_limit': '동시 보유 종목 한도 도달',
+    'insufficient_sellable_quantity': '매도 가능한 수량 부족',
+}
+
+LIVE_ORDER_WAIT_REASONS = {
+    'awaiting_broker_submission': '증권사 주문 전송 대기',
+    'awaiting_broker_cancel_confirmation': '증권사 취소 확인 대기',
+    'broker_submitting': '증권사 전송 결과 확인 중',
+    'broker_pending': '증권사 접수 후 체결 확인 중',
+    'broker_partial_filled': '증권사 일부 체결 확인 · 잔량 대기',
+    'broker_pending_cancel': '증권사 취소 확인 대기',
+    'broker_canceled': '증권사 취소 확인',
+    'broker_unknown': '증권사 주문 결과 미확인',
+}
+
+
+def live_order_processing_reason(row):
+    """저장된 처리 결과를 고정 문구로 표시하고 응답 원문·비밀값은 노출하지 않는다."""
+    status = str(row.get('status', '')).lower()
+    if status == 'filled':
+        return '—'
+    if status == 'unknown':
+        return '증권사 주문 결과 미확인'
+    code = row.get('unfilled_reason')
+    if status == 'rejected':
+        local_code = row.get('rejection_reason')
+        if isinstance(local_code, str) and local_code in LIVE_LOCAL_REJECTIONS:
+            return '주문 거절 · ' + LIVE_LOCAL_REJECTIONS[local_code]
+        detail = row.get('broker_rejection')
+        if not isinstance(detail, dict):
+            history = row.get('lifecycle')
+            first = history[0] if isinstance(history, list) and history else None
+            audit = first.get('order_audit') if isinstance(first, dict) else None
+            detail = audit.get('broker_rejection') if isinstance(audit, dict) else None
+        if isinstance(detail, dict) or code == 'broker_rejected':
+            from ..live.order_errors import broker_rejection_label
+            return broker_rejection_label(detail)
+        return '주문 거절 · 상세 사유 기록 없음'
+    if isinstance(code, str) and code in LIVE_ORDER_WAIT_REASONS:
+        return LIVE_ORDER_WAIT_REASONS[code]
+    return '처리 사유 확인 필요' if code else '—'
+
+
 def fill_timing_label(row):
     if row.get('execution_mode')=='live' or row.get('fill_model_version')=='toss_actual_v1':
         return '증권사 확인 체결'

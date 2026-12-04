@@ -436,7 +436,7 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
 
     if (page == '뉴스·LLM' or (page == '대시보드' and not strategy_home)) and panel != 'live':
         from sessionquant.dashboard.explanation_panel import render_explanation
-        render_explanation(data.strategy_explanation)
+        render_explanation(data.strategy_explanation, execution_mode='live' if strategy_live else 'paper')
     if strategy_live and page != '대시보드':
         st.info('실계좌 전략 매매 · 주문 접수와 실제 체결을 별도로 확인합니다.')
     if data.context.get('paper_data_policy')=='observed_paper_v1' and not strategy_live:
@@ -612,10 +612,13 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
             st.caption('청산 상태는 잔여 수량과 미결 주문을 함께 확인합니다. 매수 취소 확인 대기: '+str(len(full_session.get('pending_buy_cancellations',[])))+'건 · 미확인 주문: '+str(len(full_session.get('unknown_orders',[])))+'건')
         from sessionquant.dashboard.trade_pages import trade_page
         from sessionquant.dashboard.performance_display import two_decimals
-        order_page = trade_page(data.tables['orders'], kind='orders', source_count=trade_source_counts['orders'])
+        from sessionquant.dashboard.trade_reasons import live_order_processing_reason
+        order_page = trade_page(data.tables['orders'], kind='orders', source_count=trade_source_counts['orders'],
+                                environment=view['environment'])
         _table([{"주문 ID": row.get("client_id", row.get("id", "")), "종목": row.get("symbol", ""), "방향": row.get("side", ""),
                  "상태": order_status_label(row, live=view['environment']=='LIVE_LOCAL'), "금액": usd(row.get("amount")),
                  "수량": str(row.get("qty", "")), "체결 수량": str(row.get("filled_qty", "")), "사유": row.get("reason", ""),
+                 **({'처리 사유': live_order_processing_reason(row)} if view['environment']=='LIVE_LOCAL' else {}),
                  "생성 시각": timestamp(row.get("created_at"))} for row in order_page], "선택한 조건에서 표시할 주문이 없습니다.")
         if view['environment'] == 'PAPER_LOCAL':
             from sessionquant.dashboard.order_timeline import render_order_timeline
@@ -638,7 +641,8 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
                 st.caption('취소 사유와 마지막 호가 대기 원인을 구분합니다. 대기 시작 당시의 수신·엔진 호가 시각이며, 과거에 남지 않은 원인은 기록 없음으로 표시합니다.')
         with st.expander("체결 기록", expanded=True):
             from sessionquant.dashboard.trade_reasons import fill_timing_label
-            execution_page = trade_page(data.tables['executions'], kind='executions', source_count=trade_source_counts['executions'])
+            execution_page = trade_page(data.tables['executions'], kind='executions', source_count=trade_source_counts['executions'],
+                                        environment=view['environment'])
             st.caption('매도 이유는 해당 주문에 기록된 사유입니다. 과거 체결은 연결된 주문에서 확인하며, 근거가 없으면 기록 없음으로 표시합니다.')
             st.caption('가격 차이는 예상 가격과 체결 가격의 차이이며, 1bps는 0.01%입니다. 소수점 둘째 자리까지 표시하고 나머지는 버립니다.')
             _table([{"종목": row.get("symbol", ""), "방향": row.get("side", ""), "매도 이유": row.get('매도 이유', '기록 없음') if str(row.get('side')).lower()=='sell' else '—', "수량": str(row.get("qty", "")),
