@@ -86,7 +86,7 @@ https://sessionquant-paper.tailf05449.ts.net:9443/
 ## 자동 배포 해제
 
 ```bash
-sudo bash /opt/sessionquant/deploy/gcp/live_cd_enable.sh disable
+sudo systemctl disable --now sessionquant-live-cd.timer
 ```
 
-다음 자동 확인을 해제합니다. 이미 진행 중인 배포를 강제 종료하지 않으며 실계좌 프로그램·DB·Tailscale 접속은 유지합니다. PuTTY나 PC를 꺼도 VM과 관리 서비스가 켜져 있으면 프로그램은 계속 실행됩니다.
+다음 자동 확인을 해제합니다. 호스트 체크아웃이 이전 버전이어도 사용할 수 있습니다. 이미 진행 중인 배포를 강제 종료하지 않으며 실계좌 프로그램·DB·Tailscale 접속은 유지합니다. 수동으로 CD 서비스를 시작하는 명령은 계속 사용할 수 있습니다. PuTTY나 PC를 꺼도 VM과 관리 서비스가 켜져 있으면 프로그램은 계속 실행됩니다.
