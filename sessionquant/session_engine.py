@@ -429,6 +429,9 @@ class SessionEngine:
 
     def _execution_eligibility_allowed(self, quote, now):
         if self.live_execution:
+            from .live.cd_gate import maintenance_blocked
+            if maintenance_blocked():
+                return False
             try:
                 if (not self.broker.ready or self.live_entry_check is None
                         or self.live_entry_check(quote.symbol, now) is not True):
@@ -509,6 +512,10 @@ class SessionEngine:
                             self.control_state.update(running=False,draining=True)
                             stopped_this_cycle=True
                         elif action=='start':
+                            if self.live_execution:
+                                from .live.cd_gate import maintenance_blocked, MAINTENANCE_MESSAGE
+                                if maintenance_blocked():
+                                    acknowledge(self.repo,request,ok=False,message=MAINTENANCE_MESSAGE); continue
                             if self.control_state.get('completed'):
                                 acknowledge(self.repo,request,ok=False,message='완료된 실행은 재개할 수 없습니다.'); continue
                             if self.control_state.get('data_ready') is False:

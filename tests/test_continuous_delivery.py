@@ -30,6 +30,17 @@ def test_only_latest_successful_main_ci_is_eligible():
     assert not cd.ci_passed([good, dict(good, id=43, conclusion='failure')], 'a'*40)
 
 
+@pytest.mark.parametrize('marker', ['/var/lib/sessionquant/live-cd/attempt.json',
+                                  '/etc/sessionquant/live/cd-maintenance.json'])
+def test_live_handoff_blocks_paper_before_external_checks(monkeypatch, marker):
+    cd = module()
+    monkeypatch.setattr(Path, 'exists', lambda path: str(path) == marker)
+    external = Mock(side_effect=AssertionError('실계좌 인계 중 외부 작업 금지'))
+    monkeypatch.setattr(cd.subprocess, 'run', external)
+    assert cd.readiness() == 'LIVE_DEPLOYMENT_PENDING'
+    external.assert_not_called()
+
+
 def test_failed_attempt_stops_even_new_revision(tmp_path, monkeypatch):
     cd = module()
     monkeypatch.setattr(cd, 'STATE', tmp_path)

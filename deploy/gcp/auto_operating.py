@@ -102,6 +102,9 @@ def locked(name):
 
 
 def blockers():
+    if (Path('/var/lib/sessionquant/live-cd/attempt.json').exists()
+            or (CONFIG/'live/cd-maintenance.json').exists()):
+        return 'LIVE_DEPLOYMENT_PENDING'
     if any((CONFIG/name).exists() for name in (
             'maintenance', 'storage-blocked', 'projection-preparation-blocked', 'live-recovery-required')):
         return 'MAINTENANCE_BLOCKED'

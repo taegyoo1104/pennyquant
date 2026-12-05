@@ -180,6 +180,9 @@ async def live_local(config_path,*,execute=False,confirm_account_seq=None,acknow
                         control.update(running=False,draining=True); stopped=True; need_exit=True
                         broker.state['system_exit_requested']=True; broker._save()
                     elif action=='start':
+                        from .cd_gate import maintenance_blocked, MAINTENANCE_MESSAGE
+                        if maintenance_blocked():
+                            ack(repo,request,ok=False,message=MAINTENANCE_MESSAGE); continue
                         current_blockers=entry_blockers(config,now)
                         if config['symbol'] in broker.positions or len(broker.positions)>=5: current_blockers.append('보유·노출 제한')
                         if config['buy_amount']+Decimal('.10')>broker.cash: current_blockers.append('현금 부족')

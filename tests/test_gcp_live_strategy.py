@@ -205,7 +205,7 @@ def manual_run(live, tmp_path, monkeypatch):
     monkeypatch.setattr(live.signal, 'signal', lambda *args: None)
     monkeypatch.setattr(live.shutil, 'disk_usage', lambda _: SimpleNamespace(free=8 * 1024 ** 3))
     monkeypatch.setattr(live, 'validate_environment', lambda: None)
-    monkeypatch.setattr(live, 'verify_idle', lambda: None)
+    monkeypatch.setattr(live, 'verify_idle', lambda **kwargs: None)
     monkeypatch.setattr(live, 'image_environment', lambda _: ({}, IMAGE))
     fixture = {'lock': False, 'exit': 0, 'review': etc / 'live-recovery-required', 'calls': []}
 

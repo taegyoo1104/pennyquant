@@ -106,6 +106,16 @@ def test_maintenance_and_failed_cd_defer_before_calendar_or_app_access(automatic
     assert not (module.STATE/'session.json').exists()
 
 
+def test_live_deployment_gate_defers_operating_transition(automatic):
+    module, fixture = automatic
+    (module.CONFIG/'live').mkdir()
+    (module.CONFIG/'live/cd-maintenance.json').write_text('{}')
+    module.tick()
+    assert status(module)['reason'] == 'LIVE_DEPLOYMENT_PENDING'
+    assert not fixture['calls']
+    assert not (module.STATE/'session.json').exists()
+
+
 @pytest.mark.parametrize('unit', ['sessionquant-market-close.service', 'sessionquant-run-limit.service',
                                   'sessionquant-cost-guard.service', 'sessionquant-maintenance-catchup.service'])
 def test_running_cleanup_defers_without_daily_attempt(automatic, monkeypatch, unit):

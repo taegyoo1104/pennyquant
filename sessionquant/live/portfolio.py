@@ -411,6 +411,9 @@ class LiveOrderWorker:
         if (now - (order.submitted_at or order.intent.created_at)).total_seconds() >= p.settings.order_ttl_seconds:
             raise CapabilityUnavailable('대기 주문의 전송 유효 시간이 지났습니다.')
         if order.intent.side == 'buy':
+            from .cd_gate import maintenance_blocked, MAINTENANCE_MESSAGE
+            if maintenance_blocked():
+                raise CapabilityUnavailable(MAINTENANCE_MESSAGE)
             # 확정된 실계좌 수량 매도는 호가 수집 장애 때문에 막지 않는다.
             # 매도 가능 수량·계좌·접수 시각은 실제 주문 어댑터가 다시 확인한다.
             if not p.quote_is_fresh(p.quotes.get(order.intent.symbol), now):
