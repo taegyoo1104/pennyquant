@@ -25,10 +25,17 @@ def visible_text(app):
 @pytest.fixture
 def live_home(monkeypatch, tmp_path):
     from sessionquant.dashboard import access, live_public, shared_read
-    from sessionquant.dashboard import summary_panels
+    from sessionquant.dashboard import summary_panels, operations_overview
 
     path = tmp_path / 'live-layout.db'
-    now = datetime.now(timezone.utc)
+    # 장중 카드 배치 검사는 실행 날짜와 무관해야 한다. 미국 자정 이후에는
+    # 실제 화면이 이전 거래일 마감 자료를 사용하므로 토요일 현재 자료와 섞지 않는다.
+    now = datetime(2026, 12, 4, 16, tzinfo=timezone.utc)
+    class DisplayClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+    monkeypatch.setattr(operations_overview, 'datetime', DisplayClock)
     stamp = now.isoformat()
     broker = {'mode': 'live', 'account_seq': 7, 'cash': '83.45', 'equity': '103.45',
               'reserved_cash': '0', 'realized_pnl': '3.45', 'day_start_equity': '102',
