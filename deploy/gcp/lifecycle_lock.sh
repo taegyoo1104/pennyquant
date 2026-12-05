@@ -5,6 +5,9 @@ if [[ $(readlink "/proc/$$/fd/8" 2>/dev/null || true) != "$sq_lifecycle_lock" ]]
     exec 8>"$sq_lifecycle_lock"
 fi
 flock -n 8 || { echo '다른 시작·업데이트·마감 작업이 진행 중입니다.' >&2; exit 1; }
+[[ ! -e /var/lib/sessionquant/live-cd/attempt.json && ! -e /etc/sessionquant/live/cd-maintenance.json ]] || {
+    echo '실계좌 자동 배포가 진행 중이거나 결과 확인이 필요합니다. 모의 환경 전환을 보류합니다.' >&2; exit 1;
+}
 [[ ! -e /etc/sessionquant/projection-preparation-blocked ]] || {
     echo '조회 요약 준비 작업의 종료를 확인하지 못했습니다. 해당 컨테이너를 확인한 뒤 재개하세요.' >&2; exit 1;
 }

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check live tested main every five minutes and defer trading or maintenance
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=30
+Unit=sessionquant-live-cd.service
+
+[Install]
+WantedBy=timers.target

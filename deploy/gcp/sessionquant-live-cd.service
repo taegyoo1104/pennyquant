@@ -1,0 +1,17 @@
+[Unit]
+Description=SessionQuant live tested-main deployment (off-hours, flat account only)
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/sessionquant/live-cd-enabled
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=@CONTROLLER_ROOT@
+ExecStart=/usr/bin/python3 @CONTROLLER_ROOT@/deploy/gcp/live_continuous_delivery.py tick
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+TimeoutStartSec=7200
+TimeoutStopSec=240
+KillMode=control-group
+Restart=no

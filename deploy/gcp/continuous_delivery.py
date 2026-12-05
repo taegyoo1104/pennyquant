@@ -49,6 +49,9 @@ def record(status, **extra):
 
 
 def readiness():
+    if (Path('/var/lib/sessionquant/live-cd/attempt.json').exists()
+            or Path('/etc/sessionquant/live/cd-maintenance.json').exists()):
+        return 'LIVE_DEPLOYMENT_PENDING'
     if any((Path('/etc/sessionquant')/name).exists() for name in (
             'maintenance', 'storage-blocked', 'projection-preparation-blocked', 'live-recovery-required')):
         return 'MAINTENANCE_BLOCKED'

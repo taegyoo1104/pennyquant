@@ -32,6 +32,7 @@ LOCKS = tuple(Path('/run') / f'sessionquant-{name}.lock'
               for name in ('lifecycle', 'update', 'stop', 'backup', 'live-manual'))
 STORAGE_RESERVE = 2 * 1024 ** 3
 STORAGE_POLL_SECONDS = 5
+LIVE_CD_PROTOCOL = 1
 
 
 def run(args, **kwargs):
@@ -132,13 +133,53 @@ def setup(etc=ETC):
 def lifecycle_locks(paths=LOCKS):
     """실행이 끝날 때까지 CD·모의 기동·마감·백업과 동일한 호스트 잠금을 유지한다."""
     with ExitStack() as stack:
+        descriptors = []
         for path in paths:
             handle = stack.enter_context(path.open('a'))
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise ValueError('다른 시작·배포·마감·백업·실계좌 작업이 진행 중입니다.') from None
-        yield
+            descriptors.append(handle.fileno())
+        yield tuple(descriptors)
+
+
+@contextmanager
+def inherited_lifecycle_locks(value, paths=LOCKS, *, owner_uid=0):
+    """부모 CD의 잠금을 주문 없는 사전 검사에만 전달한다. 경로와 inode를 다시 확인한다."""
+    try:
+        descriptors = tuple(int(part) for part in value.split(','))
+        if (len(descriptors) != len(paths) or len(set(descriptors)) != len(paths)
+                or any(fd < 3 for fd in descriptors)):
+            raise ValueError
+        for descriptor, path in zip(descriptors, paths):
+            info, expected = os.fstat(descriptor), path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or not stat.S_ISREG(expected.st_mode)
+                    or info.st_uid != owner_uid
+                    or (info.st_dev, info.st_ino) != (expected.st_dev, expected.st_ino)
+                    or Path(os.readlink(f'/proc/self/fd/{descriptor}')) != path):
+                raise ValueError
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (ValueError, OSError):
+        raise ValueError('CD가 전달한 수명주기 잠금을 확인하지 못했습니다.') from None
+    # LOCK_UN을 호출하면 부모의 같은 open-file-description 잠금도 풀리므로 해제하지 않는다.
+    yield descriptors
+
+
+def deployment_root(value, *, releases=Path('/var/lib/sessionquant/live-cd/releases'), owner_uid=0):
+    """실계좌 CD의 검토한 고정 소스만 허용한다. 모의매매 checkout을 바꾸지 않는다."""
+    path = Path(value)
+    if path.parent != releases or not re.fullmatch(r'[0-9a-f]{40}', path.name) or path.resolve() != path:
+        raise ValueError('검토한 실계좌 CD 소스 경로가 아닙니다.')
+    directories = (releases, path, path / 'deploy', path / 'deploy/gcp')
+    files = (path / 'deploy/gcp/live_strategy.py', path / 'deploy/gcp/compose.live.yaml',
+             path / 'deploy/gcp/compose.yaml')
+    for target in (*directories, *files):
+        info = target.lstat()
+        if (target.is_symlink() or info.st_uid != owner_uid or info.st_mode & 0o022
+                or not (stat.S_ISDIR(info.st_mode) if target in directories else stat.S_ISREG(info.st_mode))):
+            raise ValueError('실계좌 CD 소스 소유자·권한을 확인하지 못했습니다.')
+    return path
 
 
 def verify_idle(root=ROOT, etc=ETC):
@@ -415,6 +456,8 @@ def main(argv=None):
     parser.add_argument('--execute', action='store_true')
     parser.add_argument('--acknowledge-live-orders', action='store_true')
     parser.add_argument('--confirm-account-seq', type=int)
+    parser.add_argument('--deployment-root', help='실계좌 CD가 검증한 고정 소스 경로')
+    parser.add_argument('--lock-fds', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if os.geteuid() != 0 or os.uname().nodename.split('.')[0] != 'sessionquant-paper':
         raise ValueError('sessionquant-paper VM에서 sudo로 수동 실행하세요.')
@@ -423,6 +466,11 @@ def main(argv=None):
     for signum in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(signum, interrupted)
     os.umask(0o077)
+    if args.lock_fds and args.action != 'preflight':
+        raise ValueError('CD 잠금 전달은 주문 없는 preflight에만 허용합니다.')
+    if args.deployment_root and args.action == 'setup':
+        raise ValueError('setup에는 CD 소스 경로를 사용할 수 없습니다.')
+    root = deployment_root(args.deployment_root) if args.deployment_root else ROOT
     if args.action == 'setup':
         if args.image or args.execute or args.acknowledge_live_orders or args.confirm_account_seq is not None:
             raise ValueError('setup에는 이미지·실주문 활성화 옵션을 사용할 수 없습니다.')
@@ -431,15 +479,15 @@ def main(argv=None):
         return
     if not args.image:
         raise ValueError('검토한 이미지 --image를 명시하세요.')
-    compose = compose_command()
+    compose = compose_command(root)
     # 실제 컨테이너를 띄우기 전에 옵션을 검사한다.
     run_id = uuid4().hex
     command = runtime_command(args, compose, run_id=run_id) if args.action != 'backup' else None
     if args.action == 'backup' and (args.execute or args.acknowledge_live_orders or args.confirm_account_seq is not None):
         raise ValueError('backup에는 실주문 활성화 옵션을 사용할 수 없습니다.')
-    with lifecycle_locks():
+    with (inherited_lifecycle_locks(args.lock_fds) if args.lock_fds else lifecycle_locks()):
         validate_environment()
-        verify_idle()
+        verify_idle(root=root)
         review = ETC / 'live-recovery-required'
         if args.action == 'run' and review.exists():
             raise ValueError('이전 실계좌 실행의 주문·잔고 확인이 필요합니다. 사전 검사와 복구 절차를 먼저 수행하세요.')

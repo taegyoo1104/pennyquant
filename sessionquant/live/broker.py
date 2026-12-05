@@ -460,6 +460,9 @@ class FractionalLiveBroker:
             raise CapabilityUnavailable('조건주문 확인이 신규 매수를 허용하지 않습니다: '+', '.join(self.entry_blockers))
 
     def _check_dashboard_buy_gate(self,symbol):
+        from .cd_gate import maintenance_blocked, MAINTENANCE_MESSAGE
+        if maintenance_blocked():
+            raise CapabilityUnavailable(MAINTENANCE_MESSAGE)
         gate=self.repo.get_control('trade_control_state')
         if not gate: return
         if not gate.get('running') or gate.get('draining'):

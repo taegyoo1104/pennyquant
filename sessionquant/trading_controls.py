@@ -9,6 +9,10 @@ KEY='trade_control_state'
 
 def can_start(state):
     """엔진이 운영자 요청 청산의 완료를 보고한 뒤 모의매매를 재개할 수 있다."""
+    if state.get('mode') == 'live':
+        from .live.cd_gate import maintenance_blocked
+        if maintenance_blocked():
+            return False
     if state.get('data_ready') is False or state.get('completed'):
         return False
     if state.get('status')=='WAITING' and not state.get('draining'):
@@ -40,6 +44,10 @@ def enqueue(repo,action,*,run_id,account_seq=None,symbol=None,now=None,command_i
     if action=='sell_symbol': symbol_valid(symbol)
     now=utc(now or datetime.now(timezone.utc))
     state=repo.get_control(KEY,{})
+    if action == 'start' and state.get('mode') == 'live':
+        from .live.cd_gate import maintenance_blocked, MAINTENANCE_MESSAGE
+        if maintenance_blocked():
+            raise ValueError(MAINTENANCE_MESSAGE)
     if state.get('run_id')!=run_id or state.get('account_seq')!=account_seq:
         raise ValueError('실행 중인 엔진과 계좌를 다시 확인하세요.')
     if not state.get('armed') or not 0<=(now-utc(state['heartbeat'])).total_seconds()<=60:
@@ -210,6 +218,10 @@ def render_controls(repo,*,positions,now=None,environment=None,readonly=False,co
             request_command(repo,action,run_id=run,environment=environment,symbol=symbol,now=now)
             st.rerun()
         except Exception:st.error('요청을 전달하지 못했습니다. 현재 실행·관리 수량·미체결을 확인하세요.')
+    if expected == 'live':
+        from .live.cd_gate import maintenance_blocked, MAINTENANCE_MESSAGE
+        if maintenance_blocked():
+            st.info(MAINTENANCE_MESSAGE+' 보유 관리와 청산은 계속 사용할 수 있습니다.')
     resume=state.get('mode')=='paper' and state.get('status')=='STOPPED' and state.get('draining') is True
     start_label='매매 재개' if resume else '매매 시작'
     with columns[1].popover(start_label,width='stretch',type='primary') if compact else st.expander(start_label+' 확인'):
