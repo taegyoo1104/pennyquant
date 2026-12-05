@@ -103,25 +103,102 @@ def recent(repo, limit):
     with repo.transaction():
         if not signature or not covered(repo.get_control(CONTROL), repo.namespace, signature):
             return _legacy(repo, limit)
-        try:
-            keys = repo._execute(
-                f'SELECT source_seq,source_updated_at FROM {TABLE} FORCE INDEX (ix_namespace_attempt_seq) '
-                'WHERE namespace=%s AND network_attempted=1 AND version=1 ORDER BY source_seq DESC LIMIT %s',
-                (repo.namespace, limit), fetch='all')
-            if not keys:
-                return []
-            placeholders = ','.join('%s' for _ in keys)
-            rows = repo._execute('SELECT seq,updated_at,payload FROM pq_llm_calls FORCE INDEX (PRIMARY) '
-                f'WHERE namespace=%s AND seq IN ({placeholders})',
-                (repo.namespace, *(row[0] for row in keys)), fetch='all')
-        except Exception as exc:
-            if getattr(exc, 'code', None) not in OPTIONAL_ERRORS:
-                raise
-            return _legacy(repo, limit)
-        found = {row[0]: row for row in rows}
-        if any(seq not in found or found[seq][1] != stamp for seq, stamp in keys):
-            return _legacy(repo, limit)
-        return [repo._decode(found[seq][2]) for seq, _ in reversed(keys)]
+        rows = _indexed(repo, limit)
+        return _legacy(repo, limit) if rows is None else rows
+
+
+def _indexed(repo, limit):
+    """색인 행이 원본과 맞지 않으면 호출자가 선택한 조회 방식으로 돌려보낸다."""
+    try:
+        keys = repo._execute(
+            f'SELECT source_seq,source_updated_at FROM {TABLE} FORCE INDEX (ix_namespace_attempt_seq) '
+            'WHERE namespace=%s AND network_attempted=1 AND version=1 ORDER BY source_seq DESC LIMIT %s',
+            (repo.namespace, limit), fetch='all')
+        if not keys:
+            return []
+        placeholders = ','.join('%s' for _ in keys)
+        rows = repo._execute('SELECT seq,updated_at,payload FROM pq_llm_calls FORCE INDEX (PRIMARY) '
+            f'WHERE namespace=%s AND seq IN ({placeholders})',
+            (repo.namespace, *(row[0] for row in keys)), fetch='all')
+    except Exception as exc:
+        if getattr(exc, 'code', None) not in OPTIONAL_ERRORS:
+            raise
+        return None
+    found = {row[0]: row for row in rows}
+    if any(seq not in found or found[seq][1] != stamp for seq, stamp in keys):
+        return None
+    return [repo._decode(found[seq][2]) for seq, _ in reversed(keys)]
+
+
+def validate_window(limit, scan_limit):
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError('화면 요청 조회 개수는 1~500 정수여야 합니다.')
+    if type(scan_limit) is not int or not limit <= scan_limit <= 2000:
+        raise ValueError('화면 원본 검사 한도는 요청 개수 이상 2000 이하여야 합니다.')
+
+
+def window_result(rows, *, complete, source_rows, scan_limit, source):
+    return {'rows': rows, 'selection_complete': complete, 'source_rows': source_rows,
+            'scan_limit': scan_limit, 'source': source}
+
+
+def _verified_candidates(repo, limit):
+    """미완성 색인의 양성 후보만 제한적으로 확인하며, 누락이 없다고 가정하지 않는다."""
+    try:
+        # 버전 필터는 고정된 후보를 받은 뒤 적용하여 손상된 색인도 계속 훑지 않는다.
+        keys = repo._execute(
+            f'SELECT source_seq,source_updated_at,version FROM {TABLE} '
+            'FORCE INDEX (ix_namespace_attempt_seq) WHERE namespace=%s AND network_attempted=1 '
+            'ORDER BY source_seq DESC LIMIT %s', (repo.namespace, limit), fetch='all')
+        expected = {seq: stamp for seq, stamp, version in keys if version == 1}
+        if not expected:
+            return {}
+        placeholders = ','.join('%s' for _ in expected)
+        rows = repo._execute('SELECT seq,updated_at,payload FROM pq_llm_calls FORCE INDEX (PRIMARY) '
+            f'WHERE namespace=%s AND seq IN ({placeholders}) AND {predicate()}',
+            (repo.namespace, *expected), fetch='all')
+    except Exception as exc:
+        if getattr(exc, 'code', None) not in OPTIONAL_ERRORS:
+            raise
+        return {}
+    return {seq: repo._decode(payload) for seq, stamp, payload in rows if expected[seq] == stamp}
+
+
+def recent_window(repo, limit=500, *, scan_limit=1000):
+    """화면 전용: 미확인 색인에서 요청 개수를 채우려고 감사 이력 전체를 읽지 않는다."""
+    validate_window(limit, scan_limit)
+    signature = trigger_signature(repo)
+    with repo.transaction():
+        if signature and covered(repo.get_control(CONTROL), repo.namespace, signature):
+            rows = _indexed(repo, limit)
+            if rows is not None:
+                return window_result(rows, complete=True, source_rows=None,
+                                     scan_limit=scan_limit, source='VERIFIED_INDEX')
+        # JSON 조건보다 키 한도를 먼저 적용한다. +1개는 과거 미확인 범위의 존재만 확인한다.
+        keys = repo._execute('SELECT seq FROM pq_llm_calls FORCE INDEX (ix_namespace_seq) '
+            'WHERE namespace=%s ORDER BY seq DESC LIMIT %s',
+            (repo.namespace, scan_limit + 1), fetch='all')
+        selected = keys[:scan_limit]
+        found = []
+        if selected:
+            placeholders = ','.join('%s' for _ in selected)
+            found = repo._execute('SELECT seq,payload FROM pq_llm_calls FORCE INDEX (PRIMARY) '
+                f'WHERE namespace=%s AND seq IN ({placeholders}) AND {predicate()} '
+                'ORDER BY seq DESC LIMIT %s',
+                (repo.namespace, *(row[0] for row in selected), limit), fetch='all')
+        complete = len(keys) <= scan_limit or len(found) >= limit
+        selected_rows = {seq: repo._decode(payload) for seq, payload in found}
+        source = 'BOUNDED_SOURCE'
+        if signature and not complete:
+            # 원본 조건을 다시 확인한 요청만 보충한다. 음성·누락 색인은 신뢰하지 않는다.
+            candidates = _verified_candidates(repo, limit)
+            if candidates:
+                selected_rows = candidates | selected_rows
+                source = 'BOUNDED_SOURCE_WITH_VERIFIED_CANDIDATES'
+        newest_keys = sorted(selected_rows, reverse=True)[:limit]
+        rows = [selected_rows[seq] for seq in reversed(newest_keys)]
+        return window_result(rows, complete=complete, source_rows=len(selected),
+                             scan_limit=scan_limit, source=source)
 
 
 def invalidate(repo):

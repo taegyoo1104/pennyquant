@@ -160,9 +160,8 @@ def _chart(points, reference, symbol, *, segments=None, trade=False, empty_messa
         if empty_message:
             return '<div class="sq-benchmark-empty">'+escape(empty_message).replace('\n','<br>')+'</div>'
         return '<div class="sq-benchmark-empty">'+('실시간 체결가를 기다려요.' if trade else '분봉을 받으면 흐름이 표시돼요.')+'</div>'
-    price_only = reference is None and session_chart
-    if reference is None and not price_only:
-        return '<div class="sq-benchmark-empty">전일 종가 확인 후<br>등락 차트를 표시해요.</div>'
+    # 전일 종가는 등락률과 색상의 기준이다. 유효한 수신 가격의 흐름까지 숨기지는 않는다.
+    price_only = reference is None
     if price_only:
         reference = points[0][1]
     first, last = points[0][0], points[-1][0]

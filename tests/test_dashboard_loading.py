@@ -47,6 +47,8 @@ def database(monkeypatch):
         def recent_llm_attempts(self, limit):
             self.calls.append(('llm_attempts', limit))
             return []
+        def recent_llm_attempt_window(self, limit):
+            return {'rows': self.recent_llm_attempts(limit), 'selection_complete': True}
         def close(self):
             self.closed = True
 

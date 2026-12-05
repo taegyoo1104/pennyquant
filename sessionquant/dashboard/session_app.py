@@ -213,11 +213,15 @@ def load_database(path: str | Path, *, page=None, news_section=None, panel=None)
             if include_news:
                 from sessionquant.news.diagnostics import summarize_news
                 limit=300 if page=='대시보드' else 500
-                result.news_flow=read('news_flow', lambda: summarize_news(result.tables['news_ingestions'],repository.recent('llm_calls',limit=limit),
-                    network_calls=repository.recent_llm_attempts(limit=limit),
-                    schedule=result.news_status.get('schedule',{}),health=repository.get_control('llm_provider_health',{}),
-                    engine=result.engine_state,
-                    ingestion_limit=tables['news_ingestions'],audit_limit=limit))
+                def news_flow():
+                    calls = read('news_audit', lambda: repository.recent('llm_calls', limit=limit))
+                    window = read('news_requests', lambda: repository.recent_llm_attempt_window(limit=limit))
+                    health = read('news_health', lambda: repository.get_control('llm_provider_health', {}))
+                    return summarize_news(result.tables['news_ingestions'], calls,
+                        network_calls=window['rows'], request_window=window,
+                        schedule=result.news_status.get('schedule', {}), health=health,
+                        engine=result.engine_state, ingestion_limit=tables['news_ingestions'], audit_limit=limit)
+                result.news_flow = read('news_flow', news_flow)
             source, started = 'transaction', monotonic()
         result.connected = True
     except Exception as exc:
@@ -362,7 +366,7 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
             # 인증이 만료된 조각 갱신은 앱 전체를 다시 그려 이전 계좌 화면도 제거한다.
             st.rerun()
         from sessionquant.dashboard.live_public import render_live_public
-        render_live_public(path, selected_page=selected_page)
+        render_live_public(path, selected_page=selected_page, selected_panel=panel)
         return
     if not can_browse():
         from sessionquant.dashboard.public_view import render_public
@@ -686,16 +690,16 @@ def main() -> None:
     from sessionquant.dashboard.access import render_login, can_browse, is_admin
     with st.sidebar:
         render_login()
-    if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL' and not is_admin():
-        from sessionquant.dashboard.live_public import render_live_public
-        render_live_public(Path(args.db))
-        return
-    if not can_browse():
+    public_live = os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL' and not is_admin()
+    if not public_live and not can_browse():
         from sessionquant.dashboard.public_view import render_public
         render_public(Path(args.db))
         return
-    if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL':
+    if os.environ.get('SQ_ENVIRONMENT') == 'LIVE_LOCAL' and not public_live:
         st.session_state['_sq_live_private_view'] = True
+    elif public_live:
+        st.session_state['dashboard_raw_data'] = False
+        st.session_state.pop('_sq_live_private_view', None)
     from sessionquant.dashboard.navigation import restore_navigation, remember_navigation
     restore_navigation(st.query_params, st.session_state)
     from sessionquant.dashboard.overview import PAGES, style
@@ -705,11 +709,13 @@ def main() -> None:
         page=st.radio('화면',PAGES,key='dashboard_page',label_visibility='collapsed')
         st.divider()
         refresh = st.toggle("자동 갱신", value=True, key='dashboard_auto_refresh',
-                            help='시장 흐름 차트 2초 · 시세·보유 5초 · 선택한 시장 표 10초 · 메인 뉴스 집계 60초. 꺼도 수집과 매매는 계속됩니다.')
+                            help=('공개 시장 자료는 15초, 메인 뉴스 요약은 60초마다 갱신합니다.' if public_live else
+                                  '시장 흐름 차트 2초 · 시세·보유 5초 · 선택한 시장 표 10초 · 메인 뉴스 집계 60초. 꺼도 수집과 매매는 계속됩니다.'))
         if st.button("화면 새로고침", width="stretch"):
             st.rerun()
-        st.toggle('원본 기록도 보기', value=False, key='dashboard_raw_data',
-                  help='상세 진단용입니다. 켜면 추가 자료를 화면에 표시하므로 느려질 수 있습니다.')
+        if not public_live:
+            st.toggle('원본 기록도 보기', value=False, key='dashboard_raw_data',
+                      help='상세 진단용입니다. 켜면 추가 자료를 화면에 표시하므로 느려질 수 있습니다.')
         st.caption("한국시간 · 미국 달러")
 
     panel = None
@@ -717,6 +723,13 @@ def main() -> None:
         from sessionquant.dashboard.load_plan import MARKET_SECTIONS
         panel = st.radio('확인할 자료', tuple(MARKET_SECTIONS), horizontal=True, key='market_detail')
     remember_navigation(st.query_params, st.session_state, page, panel)
+    if public_live:
+        st.sidebar.caption('공개 시장 자료는 15초마다 갱신합니다.' if refresh else '현재 표는 수동으로 갱신합니다.')
+        if page == '대시보드' and refresh:
+            st.sidebar.caption('뉴스·AI 요약은 60초마다 갱신합니다.')
+        from sessionquant.dashboard.live_public import render_live_public
+        render_live_public(Path(args.db), selected_page=page, selected_panel=panel, auto_refresh=refresh)
+        return
     interval = refresh_interval(page, refresh, panel=panel)
     st.sidebar.caption(f'현재 상태는 {interval}초마다 갱신합니다.' if interval else '현재 표는 수동으로 갱신합니다.')
     if page == '대시보드' and refresh:

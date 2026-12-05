@@ -11,7 +11,7 @@ def recent_stamp(value, now, seconds=86400):
 
 
 def summarize_news(ingestions, calls, *, schedule=None, health=None, engine=None, now=None,
-                   ingestion_limit=2000, audit_limit=500, network_calls=None):
+                   ingestion_limit=2000, audit_limit=500, network_calls=None, request_window=None):
     now=utc(now or datetime.now(timezone.utc))
     schedule,health,engine=schedule or {},health or {},engine or {}
     receipts=[r for r in ingestions if recent_stamp(r.get('received_at'),now)]
@@ -52,17 +52,24 @@ def summarize_news(ingestions, calls, *, schedule=None, health=None, engine=None
             'error':row.get('validation_error_code') or result.get('error'),
             'failed_field':row.get('failed_field') or result.get('failed_field'),
             'article_url':row.get('article_url')})
-    if success:message='LLM 응답 검증을 통과한 기록이 있습니다. 분류 결과와 원문 근거를 대조하세요.'
+    incomplete = isinstance(request_window, dict) and request_window.get('selection_complete') is False
+    if incomplete and not attempts:message='최근 확인 범위에서는 LLM 요청을 찾지 못했습니다. 이전 요청 기록은 미확인입니다.'
+    elif success:message='LLM 응답 검증을 통과한 기록이 있습니다. 분류 결과와 원문 근거를 대조하세요.'
     elif attempts:message='LLM 요청 시도는 있으나 조회 범위에 검증 성공이 없습니다. 호출 상태·오류를 확인하세요.'
     elif health.get('code')=='NO_KEY':message='OpenAI 키가 없어 LLM 생성 요청을 하지 못합니다.'
     elif receipts:message='뉴스 수신 기록은 있지만 생성 요청은 없습니다. 제외 사유·캐시·예산 상태를 확인하세요.'
     elif providers:message='공급자 작업 기록은 있지만 최근 뉴스 수신 기록은 없습니다. 최근 성공·새 기사 없음·오류를 구분하세요.'
     else:message='뉴스 수집·분석 기록이 없습니다. 실행 설정과 조회 DB가 같은지 확인하세요.'
+    if incomplete and attempts:
+        message += ' 이전 요청은 조회 미완료이며, 확인된 기록만 표시합니다.'
     return {'observed_at':now.isoformat(),'message':message,
         'scope':{'since':(now-timedelta(hours=24)).isoformat(),'basis':'최근 24시간 수신/요청 기록 중 조회 범위',
                  'ingestion_limit':ingestion_limit,'audit_limit':audit_limit,
                  'request_limit':audit_limit,
-                 'requests_may_be_truncated':len(calls if network_calls is None else network_calls)>=audit_limit,
+                 'requests_may_be_truncated':incomplete or len(calls if network_calls is None else network_calls)>=audit_limit,
+                 'request_selection_complete':not incomplete,
+                 'request_source_rows':(request_window or {}).get('source_rows'),
+                 'request_scan_limit':(request_window or {}).get('scan_limit'),
                  'may_be_truncated':len(ingestions)>=ingestion_limit or len(calls)>=audit_limit},
         'engine':{'status':engine.get('status','NOT_STARTED'),
             'connected':bool(engine.get('armed') and recent_stamp(engine.get('heartbeat'),now,60)),

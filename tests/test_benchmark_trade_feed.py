@@ -218,7 +218,12 @@ def test_price_and_publication_staleness_are_independent_and_no_return_without_c
     stale=card(feed,NOW+timedelta(seconds=31))
     assert stale['price']=='$99.00' and stale['price_status']=='새 체결 대기'
     unknown=benchmark_cards({},NOW,symbols=['SPY'],stream=snapshot)[0]
-    assert unknown['change']=='전일 대비 확인 중' and '<svg' not in benchmark_cards_html([unknown])
+    assert unknown['change']=='전일 대비 확인 중' and unknown['reference'] is None
+    html=benchmark_cards_html([unknown])
+    assert '<svg' in html and '전일 종가 미확인 · 저장된 가격 흐름' in html
+    # 한 번만 수신한 가격은 중립색 점 하나로 표시하며 등락률·연결선을 만들지 않는다.
+    assert 'fill="#94a3b8"' in html and '<polyline' not in html
+    assert 'class="sq-benchmark-reference-line"' not in html
 
 
 async def test_real_adapter_reconnects_only_trade_channels_and_old_replay_is_not_fresh(monkeypatch):

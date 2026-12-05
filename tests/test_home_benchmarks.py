@@ -57,7 +57,31 @@ def test_missing_invalid_or_wrong_day_close_does_not_invent_daily_return(tmp_pat
     view=reference_view(tmp_path);view['items']['SPY'][field]=value
     card=benchmark_cards(view,NOW)[0]
     assert card['tone']=='flat' and card['change']=='전일 대비 확인 중'
-    assert '<svg' not in benchmark_cards_html([card])
+    assert card['reference'] is None
+    html=benchmark_cards_html([card])
+    assert '<svg' in html and '전일 종가 미확인 · 저장된 가격 흐름' in html
+    assert 'class="sq-benchmark-reference-line"' not in html
+    assert 'stroke="#94a3b8"' in html
+    assert 'stroke="#f87171"' not in html and 'stroke="#60a5fa"' not in html
+
+
+@pytest.mark.parametrize('session_chart',[False,True])
+def test_price_only_chart_keeps_gaps_and_reconnections_without_inventing_a_return(session_chart):
+    points=[(NOW+timedelta(minutes=minute),Decimal(value))
+            for minute,value in ((0,'100'),(1,'101'),(3,'105'),(4,'106'),(5,'102'))]
+    original=deepcopy(points)
+    html=_chart(points,None,'SPY',segments=[0,0,0,1,1],trade=True,
+                session_chart=session_chart,minute_samples=True)
+    root=ElementTree.fromstring('<div>'+html+'</div>')
+    lines=root.findall('.//polyline')
+    # 누락된 2분과 4분의 재접속을 선으로 메우지 않는다.
+    assert len(lines)==2
+    assert all(line.attrib['stroke']=='#94a3b8' for line in lines)
+    assert all(len(line.attrib['points'].split())==2 for line in lines)
+    assert root.find('.//path[@class="sq-benchmark-reference-line"]') is None
+    assert '전일 종가 미확인' in ''.join(root.itertext())
+    assert '수신 공백' in ''.join(root.itertext())
+    assert points==original
 
 
 @pytest.mark.parametrize('values,colors',[

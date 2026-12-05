@@ -55,6 +55,7 @@ SOURCE_LABELS = {
     'macro_news': '시장 뉴스', 'macro_analysis': '시장 뉴스 분석', 'news_ingestions': '뉴스 수신',
     'news_enrichments': '뉴스 원문 확인', 'news_schedule': '뉴스 수집 일정',
     'news_flow': '뉴스·AI 처리 요약', 'transaction': 'DB 조회 마무리',
+    'news_audit': '최근 AI 분석 처리', 'news_requests': '최근 AI 실제 요청', 'news_health': 'AI 연결 상태',
     'latest_order': '최근 체결의 주문 사유',
     'history_orders': '이전 체결의 주문 사유',
 }
