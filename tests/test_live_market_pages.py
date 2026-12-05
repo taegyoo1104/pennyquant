@@ -149,16 +149,17 @@ def test_unauthenticated_market_subpages_and_strategy_never_load_private_sources
     monkeypatch.setattr(shared_read, 'read_page', forbidden)
     app = screen(path, page, panel)
     assert not app.exception and PRIVATE not in visible_text(app)
-    assert not app.get('download_button') and not app.get('file_uploader') and not app.json
-    assert not any(button.key and button.key.startswith(('trading-', 'sell-')) for button in app.button)
+    assert not app.get('download_button') and not app.json
     if page == '전략·백테스트':
-        assert not queries
+        assert all('public_research_report' in row.proto.id for row in app.get('file_uploader'))
     else:
-        selects = [sql for sql in queries if sql.lstrip().upper().startswith('SELECT')]
-        assert len(selects) <= 3
-        assert all('SELECT payload' not in sql for sql in selects)
-        assert not any(token in ' '.join(selects) for token in (
-            'broker_state', 'actual_account_snapshot', 'order_intents', 'orders', 'executions', 'account_snapshots'))
+        assert not app.get('file_uploader')
+    assert not any(button.key and button.key.startswith(('trading-', 'sell-')) for button in app.button)
+    selects = [sql for sql in queries if sql.lstrip().upper().startswith('SELECT')]
+    assert len(selects) <= 3
+    assert all('SELECT payload' not in sql for sql in selects)
+    assert not any(token in ' '.join(selects) for token in (
+        'broker_state', 'actual_account_snapshot', 'order_intents', 'orders', 'executions', 'account_snapshots'))
 
 
 def test_populated_quality_page_distinguishes_no_blockers_from_no_evaluation(market_db):

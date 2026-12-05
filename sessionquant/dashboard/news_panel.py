@@ -91,19 +91,28 @@ def render_news_diagnostics(data):
         st.subheader('뉴스 처리 진행 상황')
         st.info(report['message'])
         counts=report['counts']
+        incomplete = report['scope'].get('request_selection_complete') is False
         columns=st.columns(4)
         for column,key,label in zip(columns,
                 ('news_receipts','llm_request_attempts','validated_responses','failed_or_rejected'),
                 ('기사 수신','LLM 요청 시도','응답 검증 통과','요청 실패·검증 거부')):
-            column.metric(label,str(counts[key]))
+            value = str(counts[key])
+            if incomplete and key != 'news_receipts':
+                value = f'최소 {counts[key]}' if counts[key] else '미확인'
+            column.metric(label,value)
         st.caption('최근 24시간 · 수신 최대 2,000건, 실제 AI 요청과 분석 처리 기록 각각 최대 500건. 중복 수신과 생성 요청은 다른 수치입니다.')
+        pending_count = counts['pending_or_unconfirmed']
+        pending_label = (f'최소 {pending_count}건' if pending_count else '미확인') if incomplete else f'{pending_count}건'
         st.caption('최근 기사 수신 '+timestamp(report['last_news_received_at'])+' · 최근 LLM 요청 '+timestamp(report['last_llm_request_at'])+
-            f" · 캐시 재사용 {counts['cache_hits']}건 · 처리 중/결과 미확인 {counts['pending_or_unconfirmed']}건")
+            f" · 조회 범위의 캐시 재사용 {counts['cache_hits']}건 · 처리 중/결과 미확인 {pending_label}")
         if report['scope']['may_be_truncated']:st.caption('조회 상한에 도달했습니다. 위 수치는 전체 누계가 아닙니다.')
+        if incomplete:
+            st.caption('이전 AI 요청은 조회 미완료입니다. 표시한 건수는 확인된 최소 수량이며, 미확인은 0건이 아닙니다.')
         st.caption('응답 검증 통과는 형식·근거 검사를 통과했다는 의미입니다. 분류의 정답률이나 매매 승인을 뜻하지 않습니다.')
         _table([{'시각':timestamp(r['requested_at']),'종목·주제':r['ticker_or_topic'],'처리 결과':r['status'],
             '분류':r['direction'],'사건 유형':r['event_types'],'추가 확인 필요':r['requires_verification']}
-            for r in report['latest_calls']],'조회 범위에 LLM 생성 요청이 없습니다. 아래 공급자/제외 사유를 확인하세요.')
+            for r in report['latest_calls']], '최근 확인 범위에서 요청을 찾지 못했습니다. 이전 요청은 미확인입니다.' if incomplete
+            else '조회 범위에 LLM 생성 요청이 없습니다. 아래 공급자/제외 사유를 확인하세요.')
         if report['latest_calls']:
             with st.expander('분류 이유와 원문 근거'):
                 _table([{'종목·주제':r['ticker_or_topic'],'회사 영향':r['company_impacts'],

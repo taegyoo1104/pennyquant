@@ -354,17 +354,17 @@ def filter_trades(data):
     return source_counts
 
 
-def render_research_report():
+def render_research_report(*, widget_prefix=''):
     import streamlit as st
     import json
     st.caption('업로드한 05 평가 보고서를 읽기만 합니다. 계산·설정 변경·LLM 호출은 발생하지 않습니다.')
-    uploaded=st.file_uploader('evaluate-recording 보고서 JSON',type=['json'],key='research_report')
+    uploaded=st.file_uploader('evaluate-recording 보고서 JSON',type=['json'],key=widget_prefix+'research_report')
     if uploaded is None:return
     try:
         if uploaded.size>5_000_000:raise ValueError()
         report=json.loads(uploaded.getvalue())
         if report.get('report_version')!=1 or not isinstance(report.get('results'),dict):raise ValueError()
-        period=st.selectbox('평가 구간',list(report['results']),key='strategy_period')
+        period=st.selectbox('평가 구간',list(report['results']),key=widget_prefix+'strategy_period')
         rows=report['results'][period]
         if not isinstance(rows,dict):raise ValueError()
         from .session_app import _table

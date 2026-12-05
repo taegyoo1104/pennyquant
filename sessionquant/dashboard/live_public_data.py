@@ -12,10 +12,16 @@ from urllib.parse import urlsplit, urlunsplit
 
 import streamlit as st
 
-PUBLIC_PAGES = ('대시보드', '시장·종목', '전략·백테스트', '뉴스·LLM', '시스템·설정')
+PUBLIC_PAGES = ('대시보드', '시장·종목', '전략·백테스트', '매매 내역', '뉴스·LLM', '시스템·설정')
 STAGES = frozenset({'DATA_WAIT', 'TREND_MISSING', 'TREND', 'CORRECTION', 'REBOUND', 'TOO_LONG', 'TOO_DEEP'})
 BENCHMARKS = ('SPY', 'QQQ', 'SOXX')
 MAX_SYMBOLS, MAX_NEWS, MAX_POINTS = 50, 30, 391
+SYSTEM_CONTROLS = {'startup_data_warmup_v1': 'warmup', 'session_news_status': 'news',
+                   'llm_provider_health': 'llm', 'data_retention_v1': 'retention'}
+SYSTEM_STATES = frozenset({'UNKNOWN', 'AVAILABLE', 'UNAVAILABLE', 'DISABLED', 'READY', 'PARTIAL',
+    'PENDING', 'RUNNING', 'WAITING', 'WAITING_WATCHLIST', 'RETRY_WAIT', 'COLLECTING', 'WARMUP',
+    'COMPLETE', 'FAILED', 'NO_KEY', 'NO_CREDIT', 'AUTH_ERROR', 'RATE_LIMIT', 'TEMPORARY_ERROR'})
+SENTIMENTS = frozenset({'POSITIVE', 'NEGATIVE', 'NEUTRAL', 'MIXED', 'UNKNOWN', 'BULLISH', 'BEARISH'})
 
 
 def _scalar(value):
@@ -49,6 +55,18 @@ def _stamp(value):
         return result.astimezone(timezone.utc).isoformat() if result.tzinfo is not None else None
     except (ValueError, TypeError, OverflowError):
         return None
+
+
+def _count(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = Decimal(str(value))
+        if number.is_finite() and 0 <= number < Decimal('1e12') and number == number.to_integral_value():
+            return int(number)
+    except (InvalidOperation, ValueError, TypeError):
+        pass
+    return None
 
 
 def _symbol(value):
@@ -141,8 +159,15 @@ def _benchmark_rows(repo):
     for index, symbol in enumerate(BENCHMARKS):
         # 최근 프로그램은 session_points에 당일/최근 거래일의 최대 391점을 저장한다.
         sql, args = _array_query(repo, 'benchmark_trade_view_v1', '$.session_points.' + symbol,
-            ('$[0]', '$[1]'), limit=MAX_POINTS, descending=True,
+            ('$[0]', '$[1]', '$[2]'), limit=MAX_POINTS, descending=True,
             root_fields=('$.price_samples.' + symbol + '[0]', '$.price_samples.' + symbol + '[1]'))
+        table = 'pq_controls' if repo.backend == 'mysql' else 'controls'
+        reference_columns = [_expression(repo, 'r.payload', '$.items.'+symbol+'.'+field)
+                             for field in ('previous_close', 'previous_close_at')]
+        sql = sql.replace(' FROM '+table+' c ', ','+','.join(reference_columns)+' FROM '+table+' c ', 1)
+        match_namespace = 'r.namespace=c.namespace AND ' if repo.backend == 'mysql' else ''
+        sql = sql.replace(' LEFT JOIN ', ' LEFT JOIN '+table+' r ON '+match_namespace+
+                          "r.name='market_reference_view_v1' LEFT JOIN ", 1)
         parts.append(f'SELECT {index} AS benchmark_index, p.* FROM ({sql}) p')
         params.extend(args)
     return [[_scalar(value) for value in row] for row in _execute(repo, ' UNION ALL '.join(parts), tuple(params))]
@@ -168,6 +193,62 @@ def _news(repo):
             symbols = []
         result.append({'title': _text(title), 'published_at': _stamp(at), 'url': _url(link),
                        'symbols': [s for value in symbols[:10] if (s := _symbol(value))] if isinstance(symbols, list) else []})
+    return result
+
+
+def _analyses(repo):
+    """기사 원문과 판단 이유를 읽지 않고 기업 뉴스의 분류 결과만 가져온다."""
+    mysql = repo.backend == 'mysql'
+    table = 'pq_news_analysis' if mysql else 'news_analysis'
+    fields = ('$.ticker', '$.sentiment', '$.analyzed_at', '$.primary_verified')
+    columns = [_expression(repo, 'payload', path, maximum=64) for path in fields]
+    where, params = ('WHERE namespace=%s', (repo.namespace,)) if mysql else ('', ())
+    index = 'FORCE INDEX (ix_namespace_seq)' if mysql else ''
+    sql = f"SELECT {','.join(columns)} FROM {table} {index} {where} ORDER BY seq DESC LIMIT {MAX_NEWS}"
+    result = []
+    for symbol, sentiment, at, verified in _execute(repo, sql, params):
+        symbol, sentiment, at, verified = map(_scalar, (symbol, sentiment, at, verified))
+        if not _symbol(symbol):
+            continue
+        sentiment = sentiment.upper() if isinstance(sentiment, str) else None
+        result.append({'symbol': symbol, 'sentiment': sentiment if sentiment in SENTIMENTS else 'UNKNOWN',
+                       'analyzed_at': _stamp(at), 'verified': verified is True or verified == '1'})
+    return result
+
+
+def _system(repo):
+    """고정된 네 가지 운영 상태에서 공개 가능한 단일 값만 읽는다."""
+    mysql = repo.backend == 'mysql'
+    table, placeholder = ('pq_controls', '%s') if mysql else ('controls', '?')
+    fields = ('status', 'code', 'updated_at', 'finished_at', 'scanned', 'deleted')
+    columns = []
+    for name in fields:
+        path = '$.' + name
+        expression = _expression(repo, 'payload', path, maximum=64)
+        if name in {'scanned', 'deleted'}:
+            # SQLite의 JSON 불리언은 정수 1/0으로 변환되므로 원래 숫자 형식인지 먼저 확인한다.
+            typed = (f"JSON_TYPE(JSON_EXTRACT(payload,'{path}')) IN ('INTEGER','DOUBLE','DECIMAL')"
+                     if mysql else f"JSON_TYPE(payload,'{path}') IN ('integer','real')")
+            expression = f'CASE WHEN {typed} THEN {expression} ELSE NULL END'
+        columns.append(expression)
+    names = ','.join([placeholder] * len(SYSTEM_CONTROLS))
+    where = f'name IN ({names})'
+    params = tuple(SYSTEM_CONTROLS)
+    if mysql:
+        where = 'namespace=%s AND ' + where
+        params = (repo.namespace, *params)
+    sql = f"SELECT name,{','.join(columns)} FROM {table} WHERE {where} LIMIT {len(SYSTEM_CONTROLS)}"
+    result = {}
+    for name, *values in _execute(repo, sql, params):
+        name = _scalar(name)
+        if name not in SYSTEM_CONTROLS:
+            continue
+        status, code, updated, finished, scanned, deleted = map(_scalar, values)
+        result[SYSTEM_CONTROLS[name]] = {
+            'status': status if status in SYSTEM_STATES else 'UNKNOWN',
+            'code': code if code in SYSTEM_STATES else 'UNKNOWN',
+            'updated_at': _stamp(updated), 'finished_at': _stamp(finished),
+            'scanned': _count(scanned), 'deleted': _count(deleted)}
     return result
 
 
@@ -226,26 +307,38 @@ def _focus(watchlist, assessments, now):
 
 
 def _benchmarks(rows, now):
-    result = {index: {'symbol': symbol, 'price': None, 'price_at': None, 'points': []}
+    result = {index: {'symbol': symbol, 'price': None, 'price_at': None, 'points': [], 'segments': [], 'reference': None, 'change_pct': None}
               for index, symbol in enumerate(BENCHMARKS)}
-    for index, millis, price, latest_ms, latest_price in rows:
+    samples = {index: [] for index in result}
+    references = {}
+    for index, millis, price, segment, latest_ms, latest_price, previous, previous_at in rows:
         row = result[index]
+        references[index] = (_number(previous, positive=True), _stamp(previous_at))
         try:
             if millis is not None and _number(price, positive=True) is not None:
                 at = datetime.fromtimestamp(int(millis) / 1000, timezone.utc)
                 if at <= now:
-                    row['points'].append([int(millis), _number(price, positive=True)])
+                    samples[index].append((int(millis), _number(price, positive=True), _count(segment)))
             if latest_ms is not None and _number(latest_price, positive=True) is not None:
                 at = datetime.fromtimestamp(int(latest_ms) / 1000, timezone.utc)
                 if at <= now:
                     row['price'], row['price_at'] = _number(latest_price, positive=True), at.isoformat()
         except (ValueError, TypeError, OverflowError, OSError):
             continue
-    for row in result.values():
-        row['points'] = sorted(row['points'])[-MAX_POINTS:]
+    for index, row in result.items():
+        ordered = sorted(samples[index], key=lambda sample: sample[0])[-MAX_POINTS:]
+        row['points'] = [[millis, price] for millis, price, _ in ordered]
+        row['segments'] = [segment for _, _, segment in ordered]
         if row['price'] is None and row['points']:
             ms, price = row['points'][-1]
             row['price'], row['price_at'] = price, datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat()
+        previous, previous_at = references.get(index, (None, None))
+        if previous is not None and previous_at and row['price_at']:
+            from .home_benchmarks import _previous_day, NY
+            at, prior_at = datetime.fromisoformat(row['price_at']), datetime.fromisoformat(previous_at)
+            if prior_at <= at <= now and prior_at.astimezone(NY).date() == _previous_day(at):
+                row['reference'] = previous
+                row['change_pct'] = _number((Decimal(str(row['price']))/Decimal(str(previous))-1)*100)
     return list(result.values())
 
 
@@ -254,8 +347,8 @@ def load_public_data(path, *, page='대시보드'):
     if page not in PUBLIC_PAGES:
         raise ValueError('지원하지 않는 공개 화면입니다.')
     result = {'connected': False, 'available': False, 'updated_at': None, 'focus': [],
-              'benchmarks': [], 'news': [], 'status': 'UNAVAILABLE'}
-    if page in {'전략·백테스트', '시스템·설정'}:
+              'benchmarks': [], 'news': [], 'analyses': [], 'system': {}, 'loaded': [], 'status': 'UNAVAILABLE'}
+    if page == '매매 내역':
         return {**result, 'available': True, 'status': 'STATIC'}
     from sessionquant.local_env import load_local_env
     from sessionquant.database.config import database_backend
@@ -263,6 +356,7 @@ def load_public_data(path, *, page='대시보드'):
     from sessionquant.database.dashboard_read import read_budget
     load_local_env(database_only=True)
     repo = None
+    completed = 0
     now = datetime.now(timezone.utc)
     deadline = monotonic() + 3
     try:
@@ -272,15 +366,33 @@ def load_public_data(path, *, page='대시보드'):
         with read_budget(repo, seconds=max(.001, deadline - monotonic())):
             if page == '뉴스·LLM':
                 result['news'] = _news(repo)
+                result['loaded'].append('news')
+                completed += 1
+                result['analyses'] = _analyses(repo)
+                result['loaded'].append('analyses')
+                completed += 1
+            elif page == '시스템·설정':
+                result['system'] = _system(repo)
+                result['loaded'].append('system')
+                completed += 1
             else:
-                rows, updated = _focus(_watchlist(repo), _assessments(repo), now)
+                watchlist = _watchlist(repo)
+                rows, updated = _focus(watchlist, [], now)
                 result['focus'], result['updated_at'] = rows, updated
-                if page == '대시보드':
+                result['loaded'].append('watchlist')
+                completed += 1
+                rows, updated = _focus(watchlist, _assessments(repo), now)
+                result['focus'], result['updated_at'] = rows, updated
+                result['loaded'].append('assessments')
+                completed += 1
+                if page in {'대시보드', '시장·종목'}:
                     result['benchmarks'] = _benchmarks(_benchmark_rows(repo), now)
+                    result['loaded'].append('benchmarks')
             result.update(connected=True, available=True, status='READY')
     except Exception:
         # 오류 메시지에 DSN·인증값·원문 응답이 있어도 공개 DTO에는 넣지 않는다.
-        result.update(status='UNAVAILABLE')
+        result.update(connected=bool(completed), available=bool(completed),
+                      status='PARTIAL' if completed else 'UNAVAILABLE')
     finally:
         if repo is not None:
             try:

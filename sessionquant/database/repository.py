@@ -204,6 +204,22 @@ class Repository:
             "ORDER BY seq DESC LIMIT ?",(limit,)).fetchall()
         return [json.loads(row[0]) for row in reversed(rows)]
 
+    def recent_llm_attempt_window(self, limit=500, *, scan_limit=1000):
+        """화면은 최근 키 범위만 검사하며 이전 요청의 미확인을 함께 반환한다."""
+        from .llm_attempt_index import validate_window, window_result
+        validate_window(limit, scan_limit)
+        keys = self.db.execute('SELECT seq FROM llm_calls ORDER BY seq DESC LIMIT ?',
+                               (scan_limit + 1,)).fetchall()
+        selected, rows = keys[:scan_limit], []
+        if selected:
+            placeholders = ','.join('?' for _ in selected)
+            found = self.db.execute(f'SELECT payload FROM llm_calls WHERE seq IN ({placeholders}) '
+                "AND json_type(payload,'$.network_attempted')='true' ORDER BY seq DESC LIMIT ?",
+                (*(row[0] for row in selected), limit)).fetchall()
+            rows = [json.loads(row[0]) for row in reversed(found)]
+        return window_result(rows, complete=len(keys) <= scan_limit or len(rows) >= limit,
+                             source_rows=len(selected), scan_limit=scan_limit, source='BOUNDED_SOURCE')
+
     def get_records(self, kind: str, record_ids) -> dict[str, dict]:
         if kind not in KINDS:
             raise ValueError("지원하지 않는 기록 종류입니다")

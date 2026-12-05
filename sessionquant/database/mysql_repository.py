@@ -495,6 +495,10 @@ class MySQLRepository:
         from .llm_attempt_index import recent
         return recent(self, limit)
 
+    def recent_llm_attempt_window(self, limit=500, *, scan_limit=1000):
+        from .llm_attempt_index import recent_window
+        return recent_window(self, limit, scan_limit=scan_limit)
+
     def save_state(self, state: dict) -> None:
         payload = self._json(state)
         account = state.get("account", state.get("broker", state))

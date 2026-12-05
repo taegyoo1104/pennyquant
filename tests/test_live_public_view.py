@@ -12,7 +12,7 @@ PRIVATE = 'PRIVATE_ACCOUNT_AND_EXECUTION_SENTINEL'
 
 @pytest.fixture
 def public_screen(monkeypatch, tmp_path):
-    from sessionquant.dashboard import access, live_public, public_view, session_app, shared_read
+    from sessionquant.dashboard import access, live_public, live_public_market, public_view, session_app, shared_read
     from sessionquant.database import repository
     monkeypatch.setenv('SQ_ENVIRONMENT', 'LIVE_LOCAL')
     monkeypatch.setenv('SQ_DASHBOARD_ACCESS', 'admin')
@@ -28,6 +28,12 @@ def public_screen(monkeypatch, tmp_path):
             'strategy_explanation': {'facts': PRIVATE, 'sections': {'trades': PRIVATE}}}
     read = Mock(side_effect=lambda *args, **kwargs: deepcopy(safe))
     monkeypatch.setattr(live_public, 'read_public_data', read)
+    from sessionquant.dashboard import live_public_news
+    monkeypatch.setattr(live_public_news, 'read_news_data', read)
+    def market_read(*args, **kwargs):
+        value = read(*args, **kwargs)
+        return {**value, 'rows': value.get('focus', []), 'metrics': {}, 'loaded': [kwargs.get('panel')]}
+    monkeypatch.setattr(live_public_market, 'read_public_market_data', market_read)
     forbidden = Mock(side_effect=AssertionError(PRIVATE))
     monkeypatch.setattr(session_app, 'load_database', forbidden)
     monkeypatch.setattr(shared_read, 'read_page', forbidden)
@@ -39,7 +45,9 @@ def public_screen(monkeypatch, tmp_path):
 
 def text_content(app):
     groups = ('caption', 'markdown', 'info', 'warning', 'error', 'success', 'text', 'metric', 'json')
-    return '\n'.join(str(getattr(row, 'value', '')) for name in groups for row in getattr(app, name))
+    values = [str(getattr(row, 'value', '')) for name in groups for row in getattr(app, name)]
+    values.extend(frame.value.to_string() for frame in app.dataframe)
+    return '\n'.join(values)
 
 
 def assert_public(app, forbidden):
@@ -60,7 +68,7 @@ def test_actual_main_browses_public_pages_without_loading_private_database(publi
     app = AppTest.from_string('from sessionquant.dashboard.session_app import main\nmain()').run(timeout=20)
     assert_public(app, forbidden)
     navigator = next(row for row in app.radio if row.options == list(PUBLIC_PAGES))
-    assert '매매 내역' not in navigator.options
+    assert '매매 내역' in navigator.options
     for page in PUBLIC_PAGES:
         app.radio(key=navigator.key).set_value(page).run(timeout=20)
         assert_public(app, forbidden)
@@ -100,7 +108,8 @@ def test_forged_navigation_and_old_admin_widget_state_do_not_restore_private_pag
     app.run(timeout=20)
     assert_public(app, forbidden)
     assert any(row.options == list(PUBLIC_PAGES) for row in app.radio)
-    assert read.call_count
+    read.assert_not_called()
+    assert any('로그인 후 확인' in row.value for row in app.info)
 
 
 @pytest.mark.parametrize('page,expected', [('대시보드', 'AAPL'), ('시장·종목', 'AAPL'),

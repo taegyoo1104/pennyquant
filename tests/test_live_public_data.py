@@ -91,10 +91,10 @@ def test_news_uses_headline_only_and_strips_token_query(public_db):
     assert not data['focus'] and not data['benchmarks']
 
 
-@pytest.mark.parametrize('page', ['전략·백테스트', '시스템·설정'])
-def test_explanation_pages_do_not_open_database(tmp_path, monkeypatch, page):
+@pytest.mark.parametrize('page', ['매매 내역'])
+def test_private_trade_page_does_not_open_database(tmp_path, monkeypatch, page):
     def forbidden(*args, **kwargs):
-        pytest.fail('설명 페이지는 장부를 열지 않아야 합니다.')
+        pytest.fail('공개 매매 안내는 장부를 열지 않아야 합니다.')
     monkeypatch.setattr(Repository, '__init__', forbidden)
     assert public.load_public_data(tmp_path/'missing.db', page=page)['status'] == 'STATIC'
 

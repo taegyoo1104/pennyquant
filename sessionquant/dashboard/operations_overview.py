@@ -91,6 +91,10 @@ def operation_cards(data, view, now=None):
           'detail':problems.get(health) or (f'실패·거부 {_count(failed)}건 · 확인 필요' if failed else f"요청 {_count(counts.get('llm_request_attempts'))}건 · 결과 대기 {_count(counts.get('pending_or_unconfirmed'))}건" if flow else '분석 기록을 기다립니다.'),
           'warning':bool(failed or health in problems),
           'help':'최근 24시간 조회 범위의 응답 검증 통과 건수입니다. 분류의 정답률이나 매수 승인을 뜻하지 않습니다. 최근 요청 '+timestamp(flow.get('last_llm_request_at'))}
+    if scope.get('request_selection_complete') is False:
+        verified = counts.get('validated_responses')
+        ai.update(value=f'최소 {verified}건 완료' if verified else '이전 기록 미확인',
+                  detail=problems.get(health) or '최근 범위만 확인 · 이전 AI 요청 조회 미완료', warning=True)
     return [market, selection, news, ai]
 
 

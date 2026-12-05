@@ -81,7 +81,7 @@ def test_mysql_public_news_projection_is_bounded_and_uses_namespace_index(mysql_
     assert data['news'][0]['url'] == 'https://news.example.com/article'
     assert PRIVATE not in json.dumps(data)
     selects = [call for call in calls if call[0].startswith('SELECT')]
-    assert len(selects) == 1
+    assert len(selects) == 2
     sql, params, rows = selects[0]
     assert 'LIMIT 30' in sql and len(rows) == 30
     assert writer._execute('EXPLAIN ' + sql, params, fetch='one')[6] == 'ix_namespace_seq'

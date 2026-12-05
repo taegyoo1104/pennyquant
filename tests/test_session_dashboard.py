@@ -83,6 +83,8 @@ def test_loader_bounds_every_journal_and_closes(tmp_path, monkeypatch):
             return []
         def recent_llm_attempts(self, limit):
             return []
+        def recent_llm_attempt_window(self, limit):
+            return {'rows': self.recent_llm_attempts(limit), 'selection_complete': True}
         def close(self):
             calls.append("closed")
 
