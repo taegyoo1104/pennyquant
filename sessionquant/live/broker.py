@@ -24,6 +24,7 @@ from .order_errors import capture_rejection_details, sanitize_rejection_details
 TERMINAL={'FILLED','CANCELED','REJECTED'}
 ACTIVE={'SUBMITTING','PENDING','PARTIAL_FILLED','PENDING_CANCEL'}
 CANCEL_ISSUES={'unknown_cancel','cancel_confirmation_rejected','cancel_confirmation_unresolved'}
+MINIMUM_BUY_AMOUNT = Decimal('1.00')
 
 @dataclass(frozen=True)
 class FractionalRequest:
@@ -43,6 +44,8 @@ class FractionalRequest:
         if getattr(self,other) is not None or getattr(self,name) is None:
             raise ValueError('매수는 금액, 매도는 수량 하나만 지정합니다.')
         value=decimal(getattr(self,name),name,positive=True)
+        if name=='amount' and value<MINIMUM_BUY_AMOUNT:
+            raise ValueError('실계좌 매수 금액은 최소 1.00달러여야 합니다.')
         if len(format(value,'f'))>30: raise ValueError('주문 숫자는 30자 이하여야 합니다.')
         step=Decimal('0.01') if name=='amount' else Decimal('0.000001')
         if value!=value.quantize(step): raise ValueError('금액은 센트, 수량은 소수점 6자리 이하여야 합니다.')
