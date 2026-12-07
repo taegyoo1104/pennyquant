@@ -62,6 +62,23 @@ class LivePortfolioBroker(PaperBroker):
         stored = self.repo.get_control(CONTROL)
         if stored is not None:
             self._restore(stored)
+            self._restore_clock()
+
+    def _restore_clock(self):
+        status = self.repo.get_control('live_execution_status')
+        if status is None:
+            return
+        if not isinstance(status, dict):
+            raise ValueError('실거래 장부의 마지막 확인 시각을 복구할 수 없습니다.')
+        # 이전 버전은 전체 장부에만 시각을 보관했다. 준비·활성화 상태는 복구하지 않는다.
+        if 'last_event_at' not in status:
+            return
+        if (status.get('execution_mode') != 'live' or type(status.get('account_seq')) is not int
+                or status['account_seq'] != self.account_seq):
+            raise ValueError('실거래 확인 시각의 실행 모드 또는 계좌가 다릅니다.')
+        if status['last_event_at'] is not None:
+            stamp = aware(status['last_event_at'])
+            self.last_event_at = max(stamp, self.last_event_at or stamp)
 
     def _restore(self, state):
         self._saved_rows = {}
@@ -102,6 +119,7 @@ class LivePortfolioBroker(PaperBroker):
         # 체결 작업이 엔진 스냅샷보다 먼저 끝날 수 있으므로 별도 영속 장부가 우선이다.
         if repository.get_control(CONTROL) is None:
             result._restore(state)
+            result._restore_clock()
         return result
 
     def to_state(self):
@@ -118,6 +136,9 @@ class LivePortfolioBroker(PaperBroker):
             raise RuntimeError('실거래 저장 실패 후에는 재시작과 계좌 대사가 필요합니다.')
         try:
             state = self.to_state()
+            # 빈 엔진 tick도 시각을 전진시킨다. 같은 트랜잭션의 작은 상태 행에
+            # 복구용 시각을 보관하여 주문·체결 전체를 다시 쓰지 않는다.
+            durable_state = {key: value for key, value in state.items() if key != 'last_event_at'}
             positions = serialize(self.positions)
             changed = {}
             for order in self.orders.values():
@@ -139,16 +160,17 @@ class LivePortfolioBroker(PaperBroker):
                 if self._saved_rows.get(('executions', fill.id)) != row:
                     changed[('executions', fill.id)] = row
             with self.repo.transaction():
-                if self._saved_state != state:
+                if self._saved_state != durable_state:
                     self.repo.set_control(CONTROL, state)
                 self.repo.set_control('live_execution_status', {
                     'ready': self.ready, 'account_seq': self.account_seq, 'blockers': self.blockers,
-                    'checked_at': self.clock().isoformat(), 'execution_mode': 'live'})
+                    'checked_at': self.clock().isoformat(), 'execution_mode': 'live',
+                    'last_event_at': state['last_event_at']})
                 for (kind, _), row in changed.items():
                     self.repo.record(kind, row)
                 if self._saved_positions != positions:
                     self.repo.replace_positions(self.positions)
-            self._saved_state, self._saved_positions = state, positions
+            self._saved_state, self._saved_positions = durable_state, positions
             self._saved_rows.update(changed)
         except BaseException:
             self.failed = True

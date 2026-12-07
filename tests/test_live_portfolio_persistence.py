@@ -1,6 +1,6 @@
 """실제 COMMIT 경계의 중단과 과거 체결이 쌓인 대사 비용을 검증한다."""
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
 import sqlite3
@@ -10,7 +10,158 @@ import pytest
 
 from sessionquant.live.portfolio import LivePortfolioBroker, broker_id
 from sessionquant.portfolio.models import FractionalFill, FractionalOrder, OrderIntent, PortfolioSettings
-from test_live_strategy_execution import live_setup, quote, sell, submit_buy
+from test_live_strategy_execution import buy, live_setup, quote, sell, submit_buy
+
+
+def live_engine(env, *, restore=False):
+    from sessionquant.market.universe import UniverseStore
+    from sessionquant.session_engine import SessionEngine
+    universe = UniverseStore()
+    universe.refresh(['AAPL'], source='UNIT_TEST', observed_at=env.clock() - timedelta(minutes=1))
+    return SessionEngine(env.repo, universe, strategy='pullback_simple', settings=env.settings,
+        execution_broker=env.portfolio, restore=restore, use_market_filter=False,
+        control_state=env.repo.get_control('trade_control_state'))
+
+
+@pytest.mark.asyncio
+async def test_idle_engine_worker_keeps_clock_durable_without_rewriting_portfolio(live_setup, monkeypatch):
+    env = live_setup
+    engine = live_engine(env)
+    env.worker.persist_callback = engine.tick
+    await env.worker.poll_once()
+    saved = env.repo.get_control('live_portfolio_v1')
+    portfolio_writes = []
+    set_control = env.repo.set_control
+
+    def tracked(name, value):
+        if name == 'live_portfolio_v1':
+            portfolio_writes.append(value)
+        return set_control(name, value)
+
+    monkeypatch.setattr(env.repo, 'set_control', tracked)
+    for _ in range(40):
+        env.current[0] += timedelta(seconds=2)
+        await env.worker.poll_once()
+
+    assert portfolio_writes == []
+    assert env.repo.get_control('live_portfolio_v1') == saved
+    status = env.repo.get_control('live_execution_status')
+    # The worker saves the preceding engine tick before running its next callback.
+    durable_clock = env.clock() - timedelta(seconds=2)
+    assert status['last_event_at'] == durable_clock.isoformat()
+    assert status['checked_at'] == env.clock().isoformat()
+    assert env.portfolio.last_event_at == env.clock()
+    assert not env.market.posts
+
+    restored = LivePortfolioBroker(env.settings, env.repo, 7, clock=env.clock)
+    assert restored.last_event_at == durable_clock
+    assert not restored.ready and not restored.armed
+    past = durable_clock - timedelta(microseconds=1)
+    with pytest.raises(ValueError, match='과거'):
+        restored.submit_order(buy(now=past), past)
+    recovered_engine = live_engine(env, restore=True)
+    assert recovered_engine.broker.last_event_at == durable_clock
+    assert recovered_engine.last_decision_at == durable_clock
+    with pytest.raises(ValueError, match='과거'):
+        recovered_engine.tick(past)
+
+
+@pytest.mark.asyncio
+async def test_financial_transitions_stay_durable_after_clock_only_polls(live_setup):
+    env = live_setup
+    engine = live_engine(env)
+    env.worker.persist_callback = engine.tick
+    for _ in range(3):
+        await env.worker.poll_once()
+        env.current[0] += timedelta(seconds=2)
+
+    def before_post(request, payload):
+        if not request.url.path.endswith('/cancel'):
+            state = env.repo.get_control('live_portfolio_v1')
+            assert state['orders']['buy-1']['status'] == 'submitted'
+            assert env.repo.get_control('fractional_strategy_v1')['orders'][
+                payload['clientOrderId']]['status'] == 'SUBMITTING'
+
+    env.market.before_post = before_post
+    await submit_buy(env)
+    env.current[0] += timedelta(seconds=2)
+    env.market.fill('broker-1', qty='.3', status='PARTIAL_FILLED', fee=None, tax=None)
+    await env.worker.poll_once()
+    restored = LivePortfolioBroker(env.settings, env.repo, 7, clock=env.clock)
+    assert restored.positions['AAPL'].qty == Decimal('.3')
+    assert restored.cash == Decimal('94')
+    assert len(restored.fills) == 1
+
+    env.current[0] += timedelta(seconds=2)
+    env.market.fill('broker-1', qty='.3', status='PARTIAL_FILLED', fee='.02')
+    await env.worker.poll_once()
+    restored = LivePortfolioBroker(env.settings, env.repo, 7, clock=env.clock)
+    assert restored.cash == Decimal('93.98')
+    assert restored.orders['buy-1'].fee == Decimal('.02')
+    assert len(restored.fills) == 1
+
+    env.portfolio.cancel_order('buy-1', env.clock())
+    restored = LivePortfolioBroker(env.settings, env.repo, 7, clock=env.clock)
+    assert restored.orders['buy-1'].status == 'cancel_pending'
+    assert restored.cancel_requests == {'buy-1'}
+    env.portfolio.exit_intents['AAPL'] = {'reason': 'operator_stop_all',
+        'opened_at': env.portfolio.positions['AAPL'].opened_at.isoformat(),
+        'requested_at': env.clock().isoformat(), 'attempt': 0}
+    env.portfolio.process_quote(quote(env.clock(), price=10), env.clock())
+    assert env.portfolio.halted
+    await env.worker.poll_once()
+    restored = LivePortfolioBroker(env.settings, env.repo, 7, clock=env.clock)
+    assert restored.halted
+    assert restored.exit_intents['AAPL']['reason'] == 'operator_stop_all'
+    assert restored.session_date == env.portfolio.session_date
+    assert restored.day_start_equity == env.portfolio.day_start_equity
+    assert restored.lots == env.portfolio.lots
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('status_kind', ['legacy', 'older', 'engine_only'])
+async def test_clock_restore_accepts_legacy_and_never_regresses(live_setup, status_kind):
+    env = live_setup
+    env.portfolio.expire_orders(env.clock())
+    await env.worker.poll_once()
+    state = env.repo.get_control('live_portfolio_v1')
+    status = env.repo.get_control('live_execution_status')
+    if status_kind == 'legacy':
+        status.pop('last_event_at')
+    elif status_kind == 'older':
+        status['last_event_at'] = (env.clock() - timedelta(seconds=2)).isoformat()
+    else:
+        env.repo.db.execute("DELETE FROM controls WHERE name='live_portfolio_v1'")
+        env.repo.db.commit()
+        state['last_event_at'] = (env.clock() - timedelta(seconds=2)).isoformat()
+    env.repo.set_control('live_execution_status', status)
+    restored = LivePortfolioBroker.from_state(state, env.settings, env.repo, 7, clock=env.clock)
+    assert restored.last_event_at == env.clock()
+    assert not restored.ready and not restored.armed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('field,value', [
+    ('account_seq', 8), ('account_seq', True), ('execution_mode', 'paper'),
+    ('last_event_at', 'invalid'), ('last_event_at', '2026-12-03T16:00:00'),
+])
+async def test_clock_restore_rejects_invalid_or_mismatched_watermark(live_setup, field, value):
+    env = live_setup
+    await env.worker.poll_once()
+    status = env.repo.get_control('live_execution_status')
+    env.repo.set_control('live_execution_status', {**status, field: value})
+    with pytest.raises(ValueError):
+        LivePortfolioBroker(env.settings, env.repo, 7, clock=env.clock)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('status', [[], False, 0, ''])
+async def test_clock_restore_rejects_malformed_status(live_setup, status):
+    env = live_setup
+    await env.worker.poll_once()
+    env.repo.set_control('live_execution_status', status)
+    with pytest.raises(ValueError):
+        LivePortfolioBroker(env.settings, env.repo, 7, clock=env.clock)
 
 
 class FailPortfolioCommit:
