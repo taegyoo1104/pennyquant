@@ -6,7 +6,19 @@ services:
     env_file:
       - path: /etc/sessionquant/live-db.env
         format: raw
-    command: ["--max-allowed-packet=64M", "--innodb-buffer-pool-size=128M", "--max-connections=20", "--performance-schema=OFF", "--binlog-expire-logs-seconds=604800", "--max-binlog-size=67108864", "--log-bin-trust-function-creators=ON", "--sync-binlog=1", "--innodb-flush-log-at-trx-commit=1"]
+    # 반복 상태 갱신의 변경 이력은 압축하고 24시간 보관한다. 주문·체결 테이블의 보관 기간과는 별개다.
+    # 64MiB는 파일 하나의 회전 기준이며 전체 로그 용량의 상한이 아니다.
+    command:
+      - --max-allowed-packet=64M
+      - --innodb-buffer-pool-size=128M
+      - --max-connections=20
+      - --performance-schema=OFF
+      - --binlog-expire-logs-seconds=86400
+      - --binlog-transaction-compression=ON
+      - --max-binlog-size=67108864
+      - --log-bin-trust-function-creators=ON
+      - --sync-binlog=1
+      - --innodb-flush-log-at-trx-commit=1
     ports: ["127.0.0.1:13306:3306"]
     volumes: ["/var/lib/sessionquant/live/mysql:/var/lib/mysql"]
     restart: "no"
