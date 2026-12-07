@@ -78,7 +78,7 @@ def test_mysql_projection_queries_identity_without_fetching_full_ledger():
     assert repo.load_dashboard_state() is None
     assert len(calls) == 1
     sql, params, fetch = calls[0]
-    assert sql.startswith('SELECT JSON_ARRAY(')
+    assert sql.startswith("SELECT JSON_OBJECT('chunks',JSON_ARRAY(")
     assert sql.endswith(' FROM pq_engine_state WHERE namespace=%s')
     assert params == ('live-projection-test',) and fetch == 'one'
     assert "JSON_EXTRACT(payload,'$.broker.mode')" in sql

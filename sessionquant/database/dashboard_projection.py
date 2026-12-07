@@ -40,11 +40,20 @@ def expression(schema, backend):
         value = f"JSON_EXTRACT(payload,'{target}')"
         kind = f"JSON_TYPE({value})" if backend == 'mysql' else f"JSON_TYPE(payload,'{target}')"
         rows.append(f'JSON_ARRAY({kind}' + (')' if container else f',{value})'))
-    return 'JSON_ARRAY(' + ','.join(rows) + ')'
+    # SQLite의 함수 인자 한도는 버전·빌드에 따라 127개일 수 있다.
+    # 필드만 작은 묶음으로 보내고 복구 이력 전체를 읽는 조회로 대체하지 않는다.
+    if len(rows) <= 64:
+        return 'JSON_ARRAY(' + ','.join(rows) + ')'
+    chunks = ['JSON_ARRAY(' + ','.join(rows[start:start+64]) + ')'
+              for start in range(0, len(rows), 64)]
+    return "JSON_OBJECT('chunks',JSON_ARRAY(" + ','.join(chunks) + '))'
 
 
 def decode(raw, schema):
     rows = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+    if isinstance(rows, dict):
+        # 작은 파이프라인·주문 투영은 기존의 평평한 배열 형식을 계속 사용한다.
+        rows = [row for chunk in rows['chunks'] for row in chunk]
     result = {}
     for (path, container), row in zip(fields(schema), rows, strict=True):
         kind = row[0]
