@@ -11,9 +11,9 @@ from hashlib import sha256
 from ..collectors.common import CapabilityUnavailable, DataQualityError
 from ..portfolio.broker import OPEN_STATUSES, PaperBroker
 from ..portfolio.models import (
-    ZERO, FractionalFill, FractionalPosition, PortfolioSettings, aware, decimal, serialize,
+    CENT, ZERO, FractionalFill, FractionalPosition, PortfolioSettings, aware, decimal, serialize,
 )
-from .broker import FractionalRequest, TERMINAL
+from .broker import FractionalRequest, MINIMUM_BUY_AMOUNT, TERMINAL
 from .order_errors import sanitize_rejection_details
 
 
@@ -175,9 +175,18 @@ class LivePortfolioBroker(PaperBroker):
         order.fill_model_version = 'toss_actual_v1'
         order.assumed_latency = None
         order.accepted_at = None
+        reason = None
         if not self.armed or (intent.side == 'buy' and not self.ready):
-            order.rejection_reason = 'live_account_not_ready'
-            order.unfilled_reason = order.rejection_reason
+            reason = 'live_account_not_ready'
+        elif order.status != 'rejected' and intent.side == 'buy':
+            # 설정의 최소 금액이나 모의 체결 방식과 무관하게 실계좌 전송 조건을 적용한다.
+            if intent.amount < MINIMUM_BUY_AMOUNT:
+                reason = 'below_minimum_order'
+            elif intent.amount != intent.amount.quantize(CENT):
+                reason = 'amount_step_unsupported'
+        if reason:
+            order.rejection_reason = reason
+            order.unfilled_reason = reason
             self._transition(order, 'rejected', aware(now or intent.created_at))
         elif order.status != 'rejected':
             order.unfilled_reason = 'awaiting_broker_submission'

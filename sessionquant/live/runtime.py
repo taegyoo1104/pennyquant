@@ -19,7 +19,7 @@ from ..market.universe import UniverseStore
 from ..models import utc,symbol_valid
 from ..notifications import DesktopNotifier
 from ..portfolio.models import decimal
-from .broker import FractionalLiveBroker,FractionalRequest,TERMINAL
+from .broker import FractionalLiveBroker,FractionalRequest,MINIMUM_BUY_AMOUNT,TERMINAL
 
 FIELDS={'environment','db_path','universe_path','symbol','buy_amount','max_buy_amount','strategy_cash',
         'stop_pct','target_pct','daily_loss_pct','risk_per_symbol','max_hold_seconds','poll_seconds',
@@ -37,6 +37,7 @@ def load_live_config(path):
         data[name]=decimal(data[name],name,positive=True)
     if not data['buy_amount']<=data['max_buy_amount']<=Decimal('25'):
         raise ValueError('초기 소액 검증 주문 한도는 최대 25달러입니다.')
+    if data['buy_amount']<MINIMUM_BUY_AMOUNT: raise ValueError('실계좌 매수 금액은 최소 1.00달러여야 합니다.')
     if data['buy_amount']!=data['buy_amount'].quantize(Decimal('.01')): raise ValueError('매수 금액은 센트 단위로 입력하세요.')
     for name in ('stop_pct','target_pct','daily_loss_pct','risk_per_symbol'):
         if data[name]>=1: raise ValueError('위험·목표 비율은 1 미만이어야 합니다.')
