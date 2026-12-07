@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from decimal import Decimal
 import math
 
 from ..models import OrderStatus
+from ..portfolio.capital import CapitalLedger
+from .capital_flows import maximum_drawdown
 
 
 def summarize(manager, equity_curve: list[dict], initial_cash: float) -> dict:
@@ -11,12 +14,11 @@ def summarize(manager, equity_curve: list[dict], initial_cash: float) -> dict:
     pnl = [float(t.get("net_pnl", t.get("pnl", 0))) for t in trades]
     profit = sum(max(v, 0) for v in pnl)
     loss = -sum(min(v, 0) for v in pnl)
-    peak = initial_cash
-    mdd = 0.0
-    for point in equity_curve:
-        equity = float(point["equity"])
-        peak = max(peak, equity)
-        mdd = max(mdd, (peak - equity) / peak if peak > 0 else 0)
+    ledger = getattr(manager, 'capital_ledger', None) or CapitalLedger(Decimal(str(initial_cash)))
+    day_start = getattr(manager, 'capital_day_start_equity', Decimal(str(manager.account.day_start_equity)))
+    capital = ledger.summary(Decimal(str(manager.account.equity)), day_start)
+    mdd = maximum_drawdown(equity_curve, initial_cash, has_flows=bool(capital['capital_revision']),
+                          final_index=capital['return_index'])
     streak = max_streak = 0
     for value in pnl:
         streak = streak + 1 if value < 0 else 0
@@ -33,13 +35,18 @@ def summarize(manager, equity_curve: list[dict], initial_cash: float) -> dict:
             slippages.extend(manager.fill_slippage_bps)
             break
     return {
-        "trades": len(pnl), "net_pnl": round(manager.account.equity - initial_cash, 6),
+        "trades": len(pnl), "net_pnl": round(float(capital['net_pnl']), 6),
         "closed_net_pnl": round(sum(pnl), 6),
-        "return_pct": round(100 * (manager.account.equity / initial_cash - 1), 6),
+        "return_pct": round(float(capital['total_return'] * 100), 6),
+        'initial_capital': float(capital['initial_capital']),
+        'net_contributions': float(capital['net_contributions']),
+        'return_index': float(capital['return_index']),
+        'return_basis': 'time_weighted_after_external_flows',
+        'drawdown_basis': 'flow_neutral_return_index',
         "win_rate": sum(p > 0 for p in pnl) / len(pnl) if pnl else 0.0,
         "profit_factor": round(profit / loss, 6) if loss else None,
         "profit_factor_note": "no losing trades / undefined" if not loss else "net closed trades",
-        "max_drawdown_pct": round(mdd * 100, 6),
+        "max_drawdown_pct": round(float(mdd * 100), 6),
         "avg_trade_pnl": round(sum(pnl) / len(pnl), 6) if pnl else 0.0,
         "max_consecutive_losses": max_streak,
         "unfilled_order_rate": no_fill / len(buys) if buys else 0.0,
@@ -52,7 +59,9 @@ def summarize(manager, equity_curve: list[dict], initial_cash: float) -> dict:
         "buy_orders": len(buys), "fills": len(manager.fills),
         "open_positions": len(manager.account.positions),
         "open_orders": sum(o.status in (OrderStatus.PENDING, OrderStatus.OPEN, OrderStatus.PARTIAL, OrderStatus.UNKNOWN) for o in orders),
-        "capital_efficiency": round(sum(pnl) / initial_cash, 6),
+        # 입출금 후 최초 원금만으로 완료 거래 손익을 나누면 비교 지표가 왜곡된다.
+        "capital_efficiency": round(sum(pnl) / initial_cash, 6) if not capital['capital_revision'] else None,
+        'capital_efficiency_note': 'closed pnl / initial capital; undefined when external cash flows exist',
     }
 
 

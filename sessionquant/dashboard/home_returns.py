@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from .performance_display import two_decimals
 from .session_app import decimal_value
+from .capital_display import capital_record
 
 COLORS = {'gain':'#f87171', 'loss':'#60a5fa', 'flat':'#9baec4'}
 
@@ -14,8 +15,11 @@ def account_returns(state, account, now, *, execution_mode='paper'):
     equity = decimal_value(account.get('equity'))
     initial = decimal_value((broker.get('settings') or {}).get('initial_cash'))
     daily = decimal_value(account.get('day_start_equity'))
+    capital = capital_record(state, account)
+    current_day = False
     try:
-        if date.fromisoformat(str(broker.get('session_date'))) != now.astimezone(ZoneInfo('America/New_York')).date():
+        current_day = date.fromisoformat(str(broker.get('session_date'))) == now.astimezone(ZoneInfo('America/New_York')).date()
+        if not current_day:
             daily = None
     except (ValueError, TypeError):
         daily = None
@@ -30,9 +34,26 @@ def account_returns(state, account, now, *, execution_mode='paper'):
           '이 모의 장부의 최초 자금 대비 현재 총자산 변화입니다.')+' 날짜 변경·재시작으로 초기화하지 않습니다.'),
     ):
         text, tone = '—', 'flat'
-        if equity is not None and base is not None and base > 0:
+        change = None
+        if capital is not None:
+            ratio = decimal_value(capital.get('daily_return' if key == 'daily' else 'total_return'))
+            if equity is not None and ratio is not None and (key != 'daily' or current_day):
+                try:
+                    change = ratio*100
+                except ArithmeticError:
+                    pass
+            caption = '입출금 제외 · 미국 거래일 기준' if key == 'daily' else '입출금 제외 · 시간가중수익률'
+            help_text = ('자금을 넣거나 뺀 직전과 직후의 성과를 이어 계산하여 입출금을 수익으로 잡지 않습니다. '+
+                         ('계좌 전체 수익률과 다릅니다. ' if live else '')+
+                         '투자한 금액의 크기보다 전략의 운용 성과를 나타내며 재시작해도 유지합니다.')
+        elif equity is not None and base is not None and base > 0:
             try:
-                cut = two_decimals((equity-base)/base*100)
+                change = (equity-base)/base*100
+            except ArithmeticError:
+                pass
+        if change is not None:
+            try:
+                cut = two_decimals(change)
                 if cut != '—':
                     shown = Decimal(cut)
                     tone = 'gain' if shown > 0 else 'loss' if shown < 0 else 'flat'

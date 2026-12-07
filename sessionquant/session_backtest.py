@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 
 from .models import utc
 from .portfolio.models import PortfolioSettings
+from .portfolio.capital import capital_summary_from_state
+from .backtest.capital_flows import flow_document, maximum_drawdown
 from .session_runtime import replay_session
 
 
@@ -33,11 +35,10 @@ def summarize(result: dict, settings: PortfolioSettings) -> dict:
                 del open_trades[symbol]
     values = [x["pnl"] for x in trades]
     gains, losses = sum(max(x, 0) for x in values), -sum(min(x, 0) for x in values)
-    peak, mdd = float(settings.initial_cash), 0.
-    for row in result["curve"]:
-        equity = float(row["equity"])
-        peak = max(peak, equity)
-        mdd = max(mdd, (peak-equity)/peak if peak else 0)
+    capital = capital_summary_from_state(state)
+    mdd = maximum_drawdown(result['curve'], settings.initial_cash,
+        has_flows=bool(capital['capital_revision']),
+        final_index=capital['return_index'])
     by_regime = {}
     for trade in trades:
         known = [x for x in result["regimes"] if utc(x["timestamp"]) <= trade["opened_at"]]
@@ -63,9 +64,14 @@ def summarize(result: dict, settings: PortfolioSettings) -> dict:
             "average_adverse_price_difference_bps":str(sum(slippages)/len(slippages)) if slippages else None,
             "unfilled_reason_counts":dict(Counter(o.get("unfilled_reason", "UNKNOWN") for o in result["orders"] if o["status"] in OPEN_STATUSES)),
             "cost_scope":{"spread_slippage_and_fill_fees_included":True,"llm_cost_included":False,"infrastructure_cost_included":False,"future_exit_cost_included":False},
-            "trades": len(trades), "net_pnl": str(equity-settings.initial_cash),
-            "return_pct": float((equity/settings.initial_cash-1)*100), "final_equity": str(equity),
-            "max_drawdown_pct": mdd*100, "win_rate": sum(x>0 for x in values)/len(values) if values else None,
+            "trades": len(trades), "net_pnl": str(capital['net_pnl']),
+            "return_pct": float(capital['total_return']*100), "final_equity": str(equity),
+            'return_basis': 'time_weighted_after_external_flows',
+            'drawdown_basis': 'flow_neutral_return_index',
+            'initial_capital': str(capital['initial_capital']),
+            'net_contributions': str(capital['net_contributions']),
+            'return_index': str(capital['return_index']),
+            "max_drawdown_pct": float(mdd*100), "win_rate": sum(x>0 for x in values)/len(values) if values else None,
             "average_win": mean([x for x in values if x>0]) if gains else None,
             "average_loss": mean([x for x in values if x<0]) if losses else None,
             "expectancy": mean(values) if values else None, "profit_factor": gains/losses if losses else None,
@@ -100,11 +106,12 @@ def _session_exit_rate(state):
     return len(sold)/len(bought) if bought else None
 
 
-def compare_session(input_path: Path, universe_path: Path, report: Path, *, settings=None, synthetic=False):
+def compare_session(input_path: Path, universe_path: Path, report: Path, *, settings=None, synthetic=False, capital_flows=None):
     report = Path(report)
     if report.suffix.lower() != '.json' or report.exists() or report.with_suffix('.md').exists():
         raise ValueError('기존 보고서를 덮어쓰지 않습니다. 새 .json 경로를 지정하세요.')
     settings = settings or PortfolioSettings()
+    flows = flow_document(capital_flows)
     variants = [(name, name, settings, True, True) for name in ("momentum", "pullback", "gap_breakout", "vwap")]
     variants += [("pullback_no_add", "pullback", replace(settings, allow_adds=False), True, True),
                  ("pullback_without_news_risk", "pullback", settings, False, True),
@@ -115,24 +122,29 @@ def compare_session(input_path: Path, universe_path: Path, report: Path, *, sett
     with TemporaryDirectory(prefix="sessionquant-backtest-") as directory:
         for label, strategy, config, use_news, market_filter in variants:
             run = replay_session(input_path, Path(directory)/f"{label}.db", universe_path, strategy=strategy,
-                                 settings=config, synthetic=synthetic, backend="sqlite", use_news=use_news, use_market_filter=market_filter)
+                                 settings=config, synthetic=synthetic, backend="sqlite", use_news=use_news, use_market_filter=market_filter,
+                                 capital_flows=flows)
             results[label] = summarize(run, config)
     from .portfolio.fill_comparison import synthetic_gap_comparison
-    payload = {"report_version":2,"synthetic_gap_execution_check":synthetic_gap_comparison(),"project": "SessionQuant", "synthetic": synthetic,
+    payload = {"report_version":3 if flows else 2,"synthetic_gap_execution_check":synthetic_gap_comparison(),"project": "SessionQuant", "synthetic": synthetic,
                "source": str(input_path), "universe": str(universe_path), "results": results,
+               'capital_flows': flows,
                "limitations": ["수신 이후 확정된 봉과 당시 확인 가능한 구성 이력만 사용합니다.",
                                "기술적 지표 단독 실험과 시장 필터·추가매수·뉴스 제한 효과를 비교합니다.",
                                "재생 자료에 뉴스 위험 이벤트가 없으면 뉴스 포함·제외 결과가 같을 수 있습니다.",
                                "API 권한·실제 체결·실제 슬리피지·서버 비용은 이 시험으로 검증되지 않습니다.",
                                "미청산 포지션은 매수호가로 평가합니다. 미래 청산 비용·LLM·인프라 비용은 차감되지 않았습니다.",
+                               "모든 실험에 같은 입출금 일정을 적용합니다. 수익률·최대 낙폭은 입출금의 영향을 제외하며 순손익은 순입금을 차감합니다.",
+                               "입출금 시점의 평가는 그때까지 수신한 마지막 가격을 사용합니다. 시세가 없는 구간의 정확한 시장 수익률은 재현하지 못합니다.",
                                "legacy_limit_v1은 이전 가격제한 연구 모델이며 시장가 성과와 구분합니다."]}
     report.parent.mkdir(parents=True, exist_ok=True)
     with report.open('x',encoding='utf-8') as stream:
         json.dump(payload,stream,ensure_ascii=False,indent=2,allow_nan=False)
     lines = ["# SessionQuant 전략 비교", "", "합성 검증 자료이며 실제 수익률이 아닙니다." if synthetic else "사용자가 제공한 기록을 재생한 결과입니다.", "",
-             "| 실험 | 체결 모델 | 완료 거래 | 비용 차감 수익률 | 최대 낙폭 | 수수료 | 미청산 |", "|---|---|---:|---:|---:|---:|---:|"]
+             "입출금은 수익이 아닙니다. 표시 수익률은 입출금 전후의 성과를 연결한 시간가중수익률입니다.", "",
+             "| 실험 | 체결 모델 | 완료 거래 | 순입금 USD | 종료 자산 USD | 투자 손익 USD | 수익률 | 최대 낙폭 | 수수료 | 미청산 |", "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for label, item in results.items():
-        lines.append(f"| {label} | {item['fill_model_version']} | {item['trades']} | {item['return_pct']:.3f}% | {item['max_drawdown_pct']:.3f}% | ${item['fees_usd']} | {item['open_positions']} |")
+        lines.append(f"| {label} | {item['fill_model_version']} | {item['trades']} | {item['net_contributions']} | {item['final_equity']} | {item['net_pnl']} | {item['return_pct']:.3f}% | {item['max_drawdown_pct']:.3f}% | ${item['fees_usd']} | {item['open_positions']} |")
     lines += ["", *payload["limitations"], "", "LLM·서버 비용은 제외되어 있습니다. 운영 DB의 llm_usage와 실제 인프라 청구서를 별도로 확인하세요."]
     with report.with_suffix('.md').open('x',encoding='utf-8') as stream:stream.write('\n\n'.join(lines))
     return payload

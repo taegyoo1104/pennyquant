@@ -32,8 +32,8 @@ class LiveStrategyActivation:
         if type(self.account_seq) is not int or self.account_seq <= 0 or self.acknowledged is not True:
             raise ValueError('실계좌 실행은 유효한 계좌 순번과 이번 실행의 명시적 확인이 필요합니다.')
 
-    def eligibility_verifier(self, symbol, now):
-        return self.config.verify_entry(symbol, now)
+    def eligibility_verifier(self, symbol, now, *, allocated_equity=None):
+        return self.config.verify_entry(symbol, now, allocated_equity=allocated_equity)
 
 
 def prepare_environment():
@@ -116,7 +116,10 @@ async def preflight(config: LiveStrategyConfig):
             reconciled = await broker.reconcile()
             await broker.refresh_entry_constraints(wait=True)
             now = datetime.now(timezone.utc)
-            blockers = config.configuration_blockers(now)
+            from .portfolio import LivePortfolioBroker
+            portfolio = LivePortfolioBroker(config.settings, repo, account_seq)
+            blockers = config.configuration_blockers(now, allocated_equity=(
+                portfolio.allocation_limit if portfolio.capital.capital_revision else None))
             blockers.extend(broker.entry_blockers)
             storage = StorageGate()
             storage_ready = storage.permits(now)
@@ -134,7 +137,7 @@ async def preflight(config: LiveStrategyConfig):
             if broker.state.get('baseline'):
                 blockers.append('전략 장부에 속하지 않은 기존 보유 주식이 있음')
             # 새 전략은 명시된 배정 자금을 확보한 계좌에서 시작한다. 재실행의 보유분은 따로 표시한다.
-            if not broker.orders and broker.cash < config.settings.initial_cash:
+            if not broker.orders and broker.cash < portfolio.allocation_limit:
                 blockers.append('초기 배정 자금보다 달러 매수 가능 금액이 적음')
             report = {'mode': 'live_strategy_preflight', 'environment': config.environment,
                       'checked_at': now.isoformat(), 'live_orders_enabled': False,
@@ -145,7 +148,8 @@ async def preflight(config: LiveStrategyConfig):
                       'commission_error': commission_error,
                       'account_seq': account_seq, 'account_verified': True,
                       'reconciled': reconciled, 'cash_buying_power': str(broker.cash),
-                      'allocated_cash': str(config.settings.initial_cash),
+                      'allocated_cash': str(portfolio.allocation_limit),
+                      'capital': jsonable(portfolio.capital_summary()),
                       'allowed_symbols': list(config.allowed_symbols),
                       'symbol_configuration_status': 'CONFIGURED' if config.allowed_symbols else 'UNCONFIGURED',
                       'storage_supervised': storage.supervised,

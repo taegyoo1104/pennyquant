@@ -46,9 +46,11 @@ class LiveStrategyConfig:
     def settings(self):
         return PortfolioSettings(**self.base.portfolio)
 
-    def configuration_blockers(self, now: datetime, *, amount=None) -> list[str]:
+    def configuration_blockers(self, now: datetime, *, amount=None, allocated_equity=None) -> list[str]:
         """확인 목록이 비어 있으면 준비 완료로 취급하지 않는다."""
         now = utc(now)
+        allocation = (self.settings.initial_cash if allocated_equity is None
+                      else decimal(allocated_equity, nonnegative=True))
         issues = []
         if not self.allowed_symbols:
             issues.append('계좌별 소수점 주문 자격을 확인한 종목 목록 미설정')
@@ -56,8 +58,9 @@ class LiveStrategyConfig:
             issues.append('계좌 최소 주문 금액 미확인')
         elif amount is not None and decimal(amount, positive=True) < self.minimum_amount:
             issues.append('계좌 최소 주문 금액 미달')
-        elif self.minimum_amount > self.settings.initial_cash * self.settings.initial_weight:
-            issues.append('계좌 최소 주문 금액이 초기 신규 주문 한도를 초과함')
+        elif self.minimum_amount > allocation * self.settings.initial_weight:
+            issues.append('계좌 최소 주문 금액이 초기 신규 주문 한도를 초과함'
+                if allocated_equity is None else '계좌 최소 주문 금액이 현재 신규 주문 한도를 초과함')
         try:
             checked = utc(self.eligibility_checked_at)
             # 장전 확인은 같은 미국 날짜의 진입 시간까지 유지한다. 이 근거는
@@ -71,15 +74,15 @@ class LiveStrategyConfig:
             issues.append('허용 종목의 계좌별 소수점 지원·주문 조건 확인 근거 필요')
         return issues
 
-    def entry_blockers(self, symbol: str, now: datetime, *, amount=None) -> list[str]:
+    def entry_blockers(self, symbol: str, now: datetime, *, amount=None, allocated_equity=None) -> list[str]:
         """기존 집중 종목 중 자격을 확인한 종목만 매수하며 잔량 청산은 막지 않는다."""
-        issues = self.configuration_blockers(now, amount=amount)
+        issues = self.configuration_blockers(now, amount=amount, allocated_equity=allocated_equity)
         if self.allowed_symbols and symbol not in self.allowed_symbols:
             issues.append('실계좌 주문 허용 종목이 아님')
         return issues
 
-    def verify_entry(self, symbol: str, now: datetime, *, amount=None) -> bool:
-        issues = self.entry_blockers(symbol, now, amount=amount)
+    def verify_entry(self, symbol: str, now: datetime, *, amount=None, allocated_equity=None) -> bool:
+        issues = self.entry_blockers(symbol, now, amount=amount, allocated_equity=allocated_equity)
         if issues:
             raise CapabilityUnavailable(' / '.join(issues))
         return True

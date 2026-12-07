@@ -204,6 +204,8 @@ def render_operations(data, view, path, *, panel=None):
         render_account_returns(summary[4:],data.state,account,now,execution_mode='live' if live else 'paper')
     if live:
         st.caption('전략 배정 자금 기준 · 증권사에서 확인한 체결만 반영 · 미체결 매수 예약금은 매수 가능 금액에서 제외')
+    from .capital_display import render_capital_summary
+    render_capital_summary(data.state, account)
 
     from .home_benchmarks import render_benchmarks, render_live_benchmarks
     if panel == 'live':

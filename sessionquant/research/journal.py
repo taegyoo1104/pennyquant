@@ -12,7 +12,7 @@ from ..market_reference.contracts import identity
 
 CONTROL = 'research_recording_v1'
 KINDS = {'news_events', 'news_analysis', 'macro_news', 'macro_analysis', 'economic_events',
-         'llm_usage', 'universe_history', 'market_reference_observations', 'fred_reference_observations','news_ingestions','news_enrichments','macro_context_snapshots'}
+         'llm_usage', 'universe_history', 'market_reference_observations', 'fred_reference_observations','news_ingestions','news_enrichments','macro_context_snapshots', 'capital_flows'}
 CONTROLS = {'market_reference_view_v1', 'watchlist_snapshots_v1', 'watchlist_history_selection_v1'}
 
 
@@ -68,7 +68,13 @@ def append(repo, kind, data, *, available_at=None):
 
 def capture_record(repo, kind, data):
     if kind in KINDS or (kind == 'pipeline_status' and data.get('kind') == 'watchlist_focus'):
-        append(repo, kind, data)
+        # 자금 변경은 해당 판단 배치보다 먼저 적용됐다. 실제 기록 작업의 벽시계로
+        # 정렬하면 같은 배치의 뒤로 밀리므로 장부의 적용 시각을 사용한다.
+        append(repo, kind, data, available_at=data.get('occurred_at') if kind == 'capital_flows' else None)
+        if kind == 'capital_flows':
+            state = repo.get_control(CONTROL, {}) or {}
+            if state.get('active') is True:
+                repo.set_control(CONTROL, {**state, 'capital_revision': data['capital_revision']})
 
 
 def capture_control(repo, name, data):
@@ -77,11 +83,16 @@ def capture_control(repo, name, data):
 
 def start(repo, engine, *, source):
     """매 실행 기록 경계를 만들되 기존 주문·이벤트를 수정하지 않는다."""
-    state = {'active': True, 'run_id': uuid4().hex, 'source': source, 'synthetic': engine.synthetic, 'auxiliary_storage':asdict(engine.auxiliary_storage)}
+    state = {'active': True, 'run_id': uuid4().hex, 'source': source, 'synthetic': engine.synthetic,
+             'auxiliary_storage':asdict(engine.auxiliary_storage),
+             'capital_revision': engine.broker.capital.capital_revision}
     repo.set_control(CONTROL, state)
     append(repo, 'recording_start', {'strict_market_data': engine.market.strict_data,
         'paper_data_policy':engine.market.paper_data_policy,
         'initial_flat': not engine.broker.positions and not engine.broker.get_open_orders(),
+        # 중간 실행의 과거 손익을 최초 자금으로 덮어쓰지 않도록 작은 시작 기준만 남긴다.
+        'opening_account': {'cash': engine.broker.cash, 'equity': engine.broker.equity,
+                            'initial_capital': engine.broker.capital.initial_capital},
         'settings': serialize(engine.broker.settings), 'strategy': engine.strategy,
         'exit_policy': serialize(engine.exit_policy),
         'candidate_selection':serialize(engine.candidate_selector.settings),
@@ -91,7 +102,8 @@ def start(repo, engine, *, source):
         'submission_quote_buys':engine.submission_quote_buys,
         'submission_quote_sells':engine.submission_quote_sells,
         'sell_execution_guard_version':1 if engine.submission_quote_sells and engine.sell_execution_guard.enabled else None,
-        'recording_version': 1, 'auxiliary_storage':asdict(engine.auxiliary_storage)})
+        'recording_version': 1, 'auxiliary_storage':asdict(engine.auxiliary_storage),
+        'capital_accounting_version': 1, 'capital_revision': engine.broker.capital.capital_revision})
     for name in CONTROLS:
         value = repo.get_control(name)
         if value is not None:append(repo,name,value)
@@ -100,7 +112,8 @@ def start(repo, engine, *, source):
 def stop(repo):
     state = repo.get_control(CONTROL, {}) or {}
     if state.get('active'):
-        append(repo, 'recording_stop', {})
+        append(repo, 'recording_stop', {'capital_accounting_version': 1,
+                                      'capital_revision': state.get('capital_revision', 0)})
         repo.set_control(CONTROL, {**state, 'active': False})
 
 
@@ -118,6 +131,7 @@ def frame(engine, events, now, *, manual_halt):
             if 'restored_at' in raw or 'delivered_at' in raw else event_time(raw),
         'available_at':now,'source':raw['data'].get('source','UNKNOWN')}} for raw in events]
     payload = {'decision_at': now, 'events': normalized,
+        'capital_accounting_version': 1, 'capital_revision': engine.broker.capital.capital_revision,
         'candidate_scope_symbols':engine._batch_candidate_scope,'portfolio_selection':engine.selection_frame,
         'news_contexts': engine._batch_news_contexts, 'scope_blockers': engine._batch_scope_blockers,
         'decisions': engine._batch_decisions,

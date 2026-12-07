@@ -4,7 +4,13 @@ import json
 
 ACCOUNT = {key: None for key in (
     'cash', 'equity', 'reserved_cash', 'realized_pnl', 'day_start_equity', 'positions',
-    'session_date', 'exit_intents')}
+    'session_date', 'exit_intents', 'version')}
+ACCOUNT.update(dict.fromkeys((
+    'initial_capital', 'net_contributions', 'net_pnl', 'total_return',
+    'daily_return', 'daily_pnl', 'return_index', 'capital_revision',
+)))
+# 자금 이력 전체를 읽지 않고, 요약이 누락된 새 장부를 예전 계산식으로 오인하지 않는다.
+ACCOUNT['capital'] = {'capital_revision': None}
 ACCOUNT['settings'] = dict.fromkeys(('initial_cash', 'max_positions', 'preferred_positions'))
 STATE = {
     **dict.fromkeys(('environment', 'synthetic', 'strategy', 'last_time', 'candidate_selection')),
