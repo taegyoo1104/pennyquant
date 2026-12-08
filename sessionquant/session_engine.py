@@ -345,6 +345,7 @@ class SessionEngine:
         self.repo.record("session_state", {"id": self.broker.session_date, "timestamp": now, **serialize(session_status)})
         self.repo.record("daily_performance", {"id": self.broker.session_date, "timestamp": now,
             "equity": account["equity"], "day_start_equity": account["day_start_equity"],
+            **serialize(self.broker.capital_summary()),
             "realized_pnl": account["realized_pnl"], "halted": self.broker.halted})
         self.repo.record("account_snapshots", {"id": now.isoformat(), "timestamp": now, **account})
         self.repo.record("reconciliations", {"id": now.isoformat(), "timestamp": now, **self.broker.reconcile()})
@@ -506,12 +507,29 @@ class SessionEngine:
                 if self.control_state is not None:
                     from .trading_controls import pending,acknowledge
                     stopped_this_cycle=False
-                    for request in pending(self.repo,self.control_state,now):
+                    requests = pending(self.repo,self.control_state,now)
+                    capital_this_cycle = any(r.get('action') == 'adjust_capital' for r in requests)
+                    for request in requests:
                         action=request['action']
+                        if action == 'adjust_capital':
+                            if len(requests) != 1:
+                                acknowledge(self.repo, request, ok=False,
+                                    message='다른 매매 요청 처리 후 자금 변경을 따로 확인하세요.')
+                                continue
+                            from .capital_controls import apply_capital_command
+                            try:
+                                apply_capital_command(self.repo, self.broker, self.control_state, request, now)
+                            except ValueError as exc:
+                                if getattr(self.broker, 'failed', False):
+                                    raise
+                                acknowledge(self.repo, request, ok=False, message=str(exc))
+                            continue
                         if action=='stop_all':
                             self.control_state.update(running=False,draining=True)
                             stopped_this_cycle=True
                         elif action=='start':
+                            if capital_this_cycle:
+                                acknowledge(self.repo,request,ok=False,message='자금 변경 요청 처리 후 매매 시작을 따로 확인하세요.'); continue
                             if self.live_execution:
                                 from .live.cd_gate import maintenance_blocked, MAINTENANCE_MESSAGE
                                 if maintenance_blocked():
@@ -765,6 +783,11 @@ class SessionEngine:
         except BaseException:
             # 주문 결과를 추측하거나 손상된 메모리 상태로 처리를 재개하지 않는다.
             self.failed = True
+            if self.live_execution:
+                # 바깥 트랜잭션의 커밋 실패도 주문 작업에 전달한다. 저장되지 않은
+                # 자금·체결 상태를 별도 worker가 나중에 다시 쓰지 못하게 한다.
+                self.broker.failed = True
+                self.broker.ready = self.broker.armed = False
             raise
 
     def tick(self, now: datetime):

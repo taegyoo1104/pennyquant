@@ -455,7 +455,7 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
         else:
             render_overview(data,view,path,usage_path,usage_environment)
     elif page=='전략·백테스트': render_strategies(data,view)
-    elif page=='시스템·설정': render_system(data,view)
+    elif page=='시스템·설정': render_system(data,view,path)
     def market_section(name):
         return page == '시장·종목' and panel in {None, name}
 
@@ -549,7 +549,10 @@ def render_dashboard(path: str | Path, *, usage_path=None, usage_environment=Non
         _table(view["positions"], "현재 전략 관리 포지션이 없습니다. 조건이 맞지 않으면 현금을 유지합니다.")
         cols = st.columns(3)
         cols[0].metric("실현 손익", usd(account.get("realized_pnl")))
-        cols[1].metric("일일 기준 자산", usd(account.get("day_start_equity")))
+        cols[1].metric("하루 시작 자산", usd(account.get("day_start_equity")))
+        from sessionquant.dashboard.capital_display import render_capital_summary
+        render_capital_summary(data.state, account)
+        st.caption('일일 손실 제한은 입출금을 제외한 투자 성과로 확인합니다. 자금 추가·회수로 이미 도달한 당일 매수 중지 상태가 해제되지 않습니다.')
         limits = (data.state.get('broker') or {}).get('settings') or {}
         maximum, preferred = limits.get('max_positions'), limits.get('preferred_positions')
         policy = data.state.get('candidate_selection') or {}

@@ -11,6 +11,7 @@ NY = ZoneInfo('America/New_York')
 
 def quality_report(path):
     from .bundle import events
+    from .capital import CapitalRecording
     kinds, blockers, latency, reference = Counter(), Counter(), [], Counter()
     days, frames, starts, sources, bars = set(), 0, [], defaultdict(set), defaultdict(set)
     late, quotes, eligibility, eligibility_good, rvol, rvol_good = 0, 0, 0, 0, 0, 0
@@ -20,9 +21,14 @@ def quality_report(path):
     frame_last, clock_gaps = None, 0
     session_frames = Counter()
     seen = set(); duplicate_count = 0
+    capital, capital_invalid = CapitalRecording(), False
     for row in events(path):
         if row['id'] in seen: duplicate_count += 1; continue
         seen.add(row['id']); kinds[row['kind']] += 1
+        try:
+            capital.observe(row)
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            capital_invalid = True
         synthetic = synthetic or row['synthetic']; last = utc(row['available_at'])
         data = row['data']
         bounded = bounded or data.get('recording_mode') == 'bounded_diagnostics'
@@ -79,6 +85,7 @@ def quality_report(path):
             'missing_minutes':missing,'missing_rate':missing/expected if expected else None,
             'basis':'received_by_export_cutoff_not_historical_decision_readiness','sources':sorted(sources[symbol])})
     issues = []
+    if capital_invalid:issues.append('capital_flow_recording_incomplete')
     if bounded or any(row['data'].get('auxiliary_storage',{}).get('mode') == 'bounded_diagnostics' for row in starts):
         issues.append('bounded_diagnostic_recording_not_full_replay')
     if not starts or not frames: issues.append('no_causal_engine_recording')
@@ -102,4 +109,5 @@ def quality_report(path):
         'news_rate_basis':'당시 저장한 분석 버전 중 출처·확정 사실·추가 검증 불필요 조건을 충족한 비율. 출처 검증률과 구분.',
         'news_missing_versions':missing_news_versions,'reference_quality_counts':dict(reference),
         'unliquidated_count':None,'unliquidated_note':'미청산은 재생 정책별 실제 모의 잔량으로 평가합니다.',
+        'capital_flow_count': kinds['capital_flows'], 'capital_revision': capital.revision,
         'blocking_reasons':issues,'data_validation':'SYNTHETIC' if synthetic else 'UNVERIFIED_DATA'}

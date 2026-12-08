@@ -208,6 +208,8 @@ def render_account_overview(data,view,path,usage_path=None,usage_environment=Non
         cols[1].metric('전략 매수 가능 금액',usd(cash-reserved) if cash is not None and reserved is not None else '—')
         cols[2].metric('전략 누적 실현손익',usd(account.get('realized_pnl')))
         st.caption('이 전략의 배정 자금과 확인된 체결 기준입니다. 계좌 전체 자산과 구분하며, 미체결 매수 예약금은 사용 가능 금액에서 제외합니다.')
+        from .capital_display import render_capital_summary
+        render_capital_summary(data.state, account)
     elif actual:
         market=((snapshot.get('summary') or {}).get('marketValue') or {}).get('amount') or {}
         cols[0].metric('미국 주식 평가금액 · 실제 계좌',usd(market.get('usd')))
@@ -278,10 +280,13 @@ def render_strategies(data,view):
     st.caption('필터 ON/OFF 성과 비교·표본 수·외표본 기간은 연구 보고서가 없으면 N/A입니다.')
 
 
-def render_system(data,view):
+def render_system(data,view,path=None):
     import streamlit as st
     from .session_app import _table,timestamp
-    st.subheader('시스템·설정 · 읽기 전용')
+    st.subheader('시스템·설정')
+    if path is not None:
+        from .capital_panel import render_capital_panel
+        render_capital_panel(data, view, path)
     from .storage_health import render_storage_health
     render_storage_health(st, detailed=True)
     from .retention_panel import render_retention, render_auxiliary_storage
@@ -394,8 +399,12 @@ def render_daily_performance(data):
                 st.vega_lite_chart(frame, daily_chart_spec(field), width='stretch')
             else:
                 st.caption(field+'을 계산할 기준 자료가 없습니다.')
+        if any(p['누적 수익률'] is not None for p in points):
+            st.markdown('**입출금 제외 누적 수익률 (%)**')
+            st.vega_lite_chart(frame, daily_chart_spec('누적 수익률'), width='stretch')
         _table(daily_performance_rows(points))
-        st.caption('일간 수익률 = (총자산 ÷ 하루 시작 자산 − 1) × 100. 보유 종목의 평가손익과 이미 낸 수수료를 포함합니다. 기준 자료가 없으면 —로 표시합니다.')
+        st.caption('총자산 곡선에는 추가 배정과 회수가 반영됩니다. 자금 이동을 투자 수익이나 손실로 해석하지 마세요.')
+        st.caption('일간 수익률은 입출금 전후의 성과를 이어 계산합니다. 입출금 없는 기존 기록은 (총자산 ÷ 하루 시작 자산 − 1) × 100입니다. 보유 평가손익과 이미 낸 수수료를 포함하며, 기준이 없으면 —로 표시합니다.')
         st.caption(('누적 실현손익($)은 이 실계좌 전략 장부에서 확인한 매도 손익의 합계입니다. 수수료 미확정분은 이후 정정될 수 있습니다.'
             if live_strategy_view(data) else '누적 실현손익($)은 이 모의 장부에서 매도로 확정된 손익의 합계이며, 하루 손익이나 수익률이 아닙니다.')+
             ' 신규 매수 중지는 손실 한도에 따른 중지 여부입니다.')

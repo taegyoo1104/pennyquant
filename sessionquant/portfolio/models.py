@@ -290,3 +290,11 @@ class AccountView:
     realized_pnl: Decimal
     positions: dict[str, FractionalPosition] = field(default_factory=dict)
     halted: bool = False
+    initial_capital: Decimal | None = None
+    net_contributions: Decimal | None = None
+    net_pnl: Decimal | None = None
+    total_return: Decimal | None = None
+    daily_return: Decimal | None = None
+    daily_pnl: Decimal | None = None
+    return_index: Decimal | None = None
+    capital_revision: int = 0

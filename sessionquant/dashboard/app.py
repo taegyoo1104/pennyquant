@@ -491,16 +491,19 @@ def analysis_tab(report: dict) -> None:
     for key, metric in strategies.items():
         profit_factor = metric.get("profit_factor")
         validation = metric.get("validation") or {}
+        unavailable = validation.get('status') == 'INFEASIBLE'
         rows.append({
             "전략": STRATEGY_NAMES.get(key, key), "완료 거래": metric.get("trades", 0),
             "순손익 ($)": round(number(metric.get("net_pnl")), 4),
+            "순투입 자금 ($)": metric.get("net_contributions"),
             "수익률 (%)": metric.get("return_pct"), "승률 (%)": number(metric.get("win_rate")) * 100,
             "Profit Factor": profit_factor, "최대 낙폭 (%)": metric.get("max_drawdown_pct"),
             "거래당 순손익 ($)": metric.get("avg_trade_pnl"),
             "최대 연속 손실": metric.get("max_consecutive_losses"),
             "미체결 비율 (%)": number(metric.get("unfilled_order_rate")) * 100,
-            "검증 구간 거래": validation.get("trades"),
-            "검증 구간 순손익 ($)": validation.get("net_pnl"),
+            "검증 구간 상태": '입출금 일정 적용 불가' if unavailable else '결과 있음' if validation else '결과 없음',
+            "검증 구간 거래": None if unavailable else validation.get("trades"),
+            "검증 구간 순손익 ($)": None if unavailable else validation.get("net_pnl"),
         })
     dataframe(rows, column_config={
         "순손익 ($)": st.column_config.NumberColumn(format="$%.4f"),
@@ -512,6 +515,9 @@ def analysis_tab(report: dict) -> None:
         "검증 구간 순손익 ($)": st.column_config.NumberColumn(format="$%.4f"),
     })
     st.caption("순손익과 수익률은 미청산 포지션의 평가액을 포함합니다. 승률·PF·거래당 순손익은 완료 거래 기준입니다. 손실 거래가 없으면 PF는 계산 불가로 표시합니다.")
+    st.caption('입출금이 포함된 결과의 순손익은 순투입 자금을 제외합니다. 수익률과 최대 낙폭은 자금 이동을 제외한 성과 지수 기준입니다. 과거 보고서에 관련 기록이 없으면 값을 소급해서 만들지 않습니다.')
+    if any((metric.get('validation') or {}).get('status') == 'INFEASIBLE' for metric in strategies.values()):
+        st.info('일부 검증 구간은 별도 초기자금으로 입출금 일정을 적용할 수 없어 계산하지 못했습니다. 해당 구간의 거래 수·손익은 0으로 표시하지 않으며, 전체 기간 결과는 별도로 유지합니다.')
     split = report.get("split") or {}
     if split:
         st.caption(f"시간순 분리: 앞 구간 {split.get('train_sessions', '—')}개 세션 / 검증 구간 {split.get('validation_sessions', '—')}개 세션. 각 구간은 같은 초기자본으로 별도 실행하며 파라미터 최적화는 수행하지 않습니다.")
@@ -526,6 +532,15 @@ def analysis_tab(report: dict) -> None:
             wide = frame.dropna(subset=["시각 (KST)"]).pivot_table(index="시각 (KST)", columns="전략", values="equity", aggfunc="last").sort_index()
             st.line_chart(wide, height=360, color=["#55dec5", "#80a9ff", "#f5c578", "#b5a0f4"][:len(wide.columns)])
             st.caption("축의 시각은 한국 표준시(KST), 자산 단위는 USD입니다.")
+            st.caption('총자산 곡선에는 추가 배정·회수가 포함됩니다. 입출금으로 생긴 자산 변화는 투자 수익이나 손실이 아닙니다.')
+            if 'return_index' in frame:
+                values = pd.to_numeric(frame['return_index'], errors='coerce')
+                frame['입출금 제외 수익률 (%)'] = (values.where(values.map(lambda x: pd.notna(x) and math.isfinite(x)))-1)*100
+                normalized = frame.dropna(subset=['시각 (KST)']).pivot_table(index='시각 (KST)', columns='전략',
+                    values='입출금 제외 수익률 (%)', aggfunc='last').sort_index()
+                if not normalized.empty:
+                    st.markdown('**입출금 제외 누적 수익률 (%)**')
+                    st.line_chart(normalized, height=260)
         else:
             empty("자산 곡선의 형식을 확인해 주세요.")
     else:

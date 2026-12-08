@@ -251,7 +251,7 @@ def test_backfilled_bar_uses_receipt_and_processing_time_instead_of_old_candle_t
     finally:repo.close()
 
 
-def test_recording_run_selection_and_empty_clock_preserve_restart_boundaries(recording,tmp_path):
+def test_recording_run_selection_requires_history_before_prior_profit(recording,tmp_path):
     repo=recording.repo;recording.clock.now+=timedelta(seconds=1)
     journal.start(repo,recording.engine,source='toss')
     run_id=repo.get_control(journal.CONTROL)['run_id']
@@ -260,8 +260,14 @@ def test_recording_run_selection_and_empty_clock_preserve_restart_boundaries(rec
     journal.stop(repo)
     bundle=tmp_path/'one-run';manifest=export_recording(repo,bundle,run_id=run_id)
     assert len(manifest['recording_starts'])==1 and manifest['recording_starts'][0]['run_id']==run_id
-    sample=replay_recording(bundle,tmp_path/'empty-clock.db')
-    assert sample['frames_this_execution']==1 and sample['fills']==[]
+    assert recording.engine.broker.cash != recording.engine.broker.settings.initial_cash
+    db=tmp_path/'empty-clock.db'
+    with pytest.raises(ValueError,match='과거 손익'):
+        replay_recording(bundle,db)
+    assert not db.exists()
+    full=tmp_path/'whole-history';export_recording(repo,full)
+    sample=replay_recording(full,tmp_path/'whole-history.db')
+    assert sample['state']==recording.engine.broker.to_state()
 
 
 def test_original_clock_reversal_is_rejected_instead_of_hidden_by_export_sort(recording,tmp_path):

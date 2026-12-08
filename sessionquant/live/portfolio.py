@@ -96,10 +96,19 @@ class LivePortfolioBroker(PaperBroker):
         # 계좌에서 확인한 현재 수수료는 재조회할 수 있지만 위험 한도는 바꾸지 않는다.
         codec['settings'] = expected
         recovered = _StateCodec.from_state(codec, self.settings)
-        for name in ('cash', 'day_start_equity', 'realized_pnl', 'session_date', 'halted',
+        for name in ('cash', 'day_start_equity', 'capital', 'realized_pnl', 'session_date', 'halted',
                      'orders', 'positions', 'fills', 'exit_intents', 'alerts',
                      'quote_watermarks', 'quote_sequences', 'last_event_at'):
             setattr(self, name, getattr(recovered, name))
+        if self.capital.capital_revision:
+            # 현재 기준과 마지막 영수증을 작은 고유 ID 조회로 대사한다.
+            # 입출금 이력이 빠진 불완전 백업을 조용히 복구하지 않는다.
+            last = next(reversed(self.capital.events.values()))
+            receipt = self.repo.get_record('capital_flows', last['event_id'])
+            if (not isinstance(receipt, dict) or receipt.get('account_seq') != self.account_seq
+                    or receipt.get('mode') != 'live'
+                    or any(receipt.get(key) != value for key, value in serialize(last).items())):
+                raise ValueError('마지막 자금 변경 원장과 전략 장부가 일치하지 않습니다.')
         self.cancel_requests = set(state.get('cancel_requests', []))
         self.lots = {cid: {key: decimal(value, nonnegative=True) for key, value in row.items()}
                      for cid, row in state.get('lots', {}).items()}
@@ -130,6 +139,37 @@ class LivePortfolioBroker(PaperBroker):
     def get_available_cash(self):
         # 증권사의 매수 가능 금액에는 미체결 예약이 이미 반영될 수 있다.
         return max(ZERO, min(self.cash - self.reserved_cash, self.account_cash))
+
+    @property
+    def allocation_limit(self):
+        # 최초 설정은 이력·신원 검증용으로 유지한다. 명시적 자금 변경 뒤에만
+        # 현재 전략 자산을 사용하며 계좌의 미배정 현금을 자동으로 사용하지 않는다.
+        return max(ZERO, self.equity if self.capital.capital_revision else self.settings.initial_cash)
+
+    def apply_capital_flow(self, event_id, amount, occurred_at, *, capital_change_verified=False):
+        from ..capital_controls import TABLE
+        if (capital_change_verified is not True or self.failed
+                or not getattr(self.repo, '_in_transaction', False)):
+            raise ValueError('확인된 자금 변경 요청을 엔진 트랜잭션에서 처리해야 합니다.')
+        previous = self.repo.get_record(TABLE, event_id)
+        if previous is not None:
+            if (previous.get('account_seq') != self.account_seq
+                    or decimal(previous['amount']) != decimal(amount)
+                    or aware(previous['occurred_at']) != aware(occurred_at)):
+                raise ValueError('기록된 자금 변경의 계좌·금액·시각이 다릅니다.')
+            return previous
+        try:
+            receipt = super().apply_capital_flow(event_id, amount, occurred_at, history_verified=True)
+            self.capital.prune_receipts(keep=1)
+            self.repo.record(TABLE, {**serialize(receipt), 'id': event_id,
+                'timestamp': aware(occurred_at).isoformat(), 'account_seq': self.account_seq,
+                'mode': 'live', 'kind': 'strategy_capital_flow'})
+            self._save()
+            return receipt
+        except BaseException:
+            # 내부 상태와 커밋 결과가 달라질 수 있으므로 자동 재시도하지 않는다.
+            self.failed, self.ready, self.armed = True, False, False
+            raise
 
     def _save(self):
         if self.failed:
@@ -523,7 +563,7 @@ class LiveOrderWorker:
                     request = FractionalRequest(bid, order.intent.symbol, order.intent.side.upper(),
                         amount=order.intent.amount if order.intent.side == 'buy' else None,
                         quantity=order.intent.qty if order.intent.side == 'sell' else None)
-                    await b.submit_order(request, buy_cap=p.settings.initial_cash,
+                    await b.submit_order(request, buy_cap=p.allocation_limit,
                         eligibility_verified=order.intent.side != 'buy' or self.eligibility_verifier(order.intent.symbol, now),
                         before_submit=lambda: self._guard(order))
                     p.apply_confirmed(b, aware(self.clock()))

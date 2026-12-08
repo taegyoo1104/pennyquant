@@ -3,7 +3,7 @@ from datetime import datetime,timezone
 from uuid import uuid4
 from .models import utc,symbol_valid
 
-ACTIONS={'start','sell_symbol','stop_all'}
+ACTIONS={'start','sell_symbol','stop_all','adjust_capital'}
 KEY='trade_control_state'
 
 
@@ -33,6 +33,8 @@ def begin_session(repo,*,mode,account_seq=None,now=None,armed=True):
 def enqueue(repo,action,*,run_id,account_seq=None,symbol=None,now=None,command_id=None):
     from .dashboard_mode import require_writable_dashboard
     require_writable_dashboard()
+    if action == 'adjust_capital':
+        raise ValueError('전략 자금 변경은 금액·현재 장부를 확인하는 전용 요청을 사용하세요.')
     from .dashboard.access import protected
     if action == 'start' and protected():
         from .market.bars import session_bounds
@@ -136,6 +138,10 @@ def request_command(repo,action,*,run_id,environment,symbol=None,now=None):
         if action=='start' and not can_start(state):
             raise ValueError('현재 엔진 상태에서 시작할 수 없습니다.')
         for row in repo.pending_dashboard_commands(now):
+            if (command_is_pending(row, now) and row.get('run_id') == run_id
+                    and row.get('account_seq') == state.get('account_seq')
+                    and row.get('action') == 'adjust_capital'):
+                raise ValueError('전략 자금 변경 요청 처리 후 매매 조작을 다시 확인하세요.')
             if (command_is_pending(row, now) and row.get('run_id')==run_id
                 and row.get('account_seq')==state.get('account_seq')
                 and row.get('action')==action and row.get('symbol')==symbol):

@@ -130,6 +130,7 @@ def parser():
         cmd.add_argument("--input", required=True, type=Path, help="정규화된 JSONL 자료")
         cmd.add_argument("--universe", required=True, type=Path, help="시점별 S&P 500 구성 이력")
         cmd.add_argument("--config", type=Path, help="위험·수수료 설정 YAML")
+        cmd.add_argument('--capital-flows', type=Path, help='입출금 일정 JSON: event_id·amount(입금 양수/출금 음수 USD)·occurred_at(시간대 포함) 목록')
     for cmd in (demo,replay,backtest):
         cmd.add_argument('--fill-model',choices=('market_v2','legacy_limit_v1'),default=None,help='새 모의 체결은 market_v2 기본. 기존 가격제한 장부는 legacy_limit_v1')
     replay.add_argument("--db", type=Path, default=Path("data/sessionquant-replay.db"))
@@ -143,6 +144,7 @@ def parser():
     risk.add_argument('--report',type=Path,required=True,help='새 JSON 보고서 경로')
     risk.add_argument('--strategy',choices=('all','momentum','pullback','gap_breakout','vwap'),default='all',help='전략마다 단독 실행. 기본은 네 전략 각각 비교')
     risk.add_argument('--config',type=Path,help='비용·위험 설정. 연결 정보는 비교에서 사용하지 않음')
+    risk.add_argument('--capital-flows', type=Path, help='모든 비교에 동일하게 적용할 입출금 일정 JSON')
     backtest.add_argument("--report", type=Path, default=Path("data/session-report.json"))
     universe = sub.add_parser("universe-refresh", help="현재 구성 목록을 오늘부터 유효한 관측으로 저장")
     universe.add_argument("--output", type=Path, default=Path("data/sp500-universe.json"))
@@ -362,8 +364,9 @@ def main(argv=None):
             from .session_config import load_session_config
             from .risk_experiments import compare_risk_parameters
             settings = PortfolioSettings(**load_session_config(args.config).portfolio) if args.config else PortfolioSettings()
+            from .backtest.capital_flows import load_flows
             payload = compare_risk_parameters(args.input,args.universe,args.report,strategy=args.strategy,settings=settings,
-                synthetic=metadata(args.input).get('synthetic',False) is True)
+                synthetic=metadata(args.input).get('synthetic',False) is True, capital_flows=load_flows(args.capital_flows))
             print(json.dumps({'report':str(args.report),'experiments':len(payload['results']),'live_orders_enabled':False,
                               'profitability_validated':False,'recommended_parameters':None},ensure_ascii=False,indent=2))
         elif args.command in {"replay", "backtest"}:
@@ -375,13 +378,16 @@ def main(argv=None):
                 from dataclasses import replace
                 settings = replace(settings,paper_fill_model=args.fill_model)
             synthetic = metadata(args.input).get("synthetic", False) is True
+            from .backtest.capital_flows import load_flows
+            flows = load_flows(args.capital_flows)
             if args.command == "replay":
                 result = replay_session(args.input, args.db, args.universe, strategy=args.strategy, resume=args.resume,
-                    synthetic=synthetic, backend=args.backend, settings=settings, watchlist_history=args.watchlist_history)
+                    synthetic=synthetic, backend=args.backend, settings=settings, watchlist_history=args.watchlist_history,
+                    capital_flows=flows)
                 print(json.dumps({"db": str(args.db), "equity": result["state"]["equity"], "fills": len(result["fills"])}, ensure_ascii=False))
             else:
                 from .session_backtest import compare_session
-                compare_session(args.input, args.universe, args.report, settings=settings, synthetic=synthetic)
+                compare_session(args.input, args.universe, args.report, settings=settings, synthetic=synthetic, capital_flows=flows)
                 print(f"성과와 비용 비교 보고서: {args.report} / {args.report.with_suffix('.md')}")
         elif args.command == "data-retention":
             from .database.retention import retention_command

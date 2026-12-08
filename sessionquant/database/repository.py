@@ -11,7 +11,7 @@ from typing import Iterator
 from .serialization import dumps, exact_jsonable, record_identity
 
 KINDS = ("stocks", "market_bars", "quote_snapshots", "price_samples", "news_events", "signals", "orders",
-         "executions", "positions", "daily_performance", "system_logs", "candidates", "news_analysis",
+         "executions", "positions", "capital_flows", "daily_performance", "system_logs", "candidates", "news_analysis",
          "alerts", "pipeline_status", "order_intents", "broker_state",
          "market_regimes", "macro_news", "macro_analysis", "llm_usage", "session_state",
          "universe_history", "reconciliations", "account_snapshots", "schema_migrations",

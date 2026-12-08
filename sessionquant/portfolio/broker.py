@@ -4,13 +4,15 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import fields
 from datetime import datetime, timedelta
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal, ROUND_DOWN, ROUND_FLOOR
 from zoneinfo import ZoneInfo
 
+from .capital import CapitalLedger
 from .models import (ZERO, QUANTITY_STEP, AccountView, FractionalFill, FractionalOrder,
                      FractionalPosition, OrderIntent, PortfolioSettings, aware, decimal, serialize)
 
 OPEN_STATUSES = {'submitted', 'accepted', 'open', 'partial', 'cancel_pending', 'unknown'}
+SUPPORTED_STATE_VERSIONS = frozenset({1, 2, 3})
 
 
 class PaperBroker:
@@ -25,6 +27,7 @@ class PaperBroker:
         self.settings = settings or PortfolioSettings()
         self.cash = self.settings.initial_cash
         self.day_start_equity = self.cash
+        self.capital = CapitalLedger(self.settings.initial_cash)
         self.realized_pnl = ZERO
         self.session_date: str | None = None
         self.halted = False
@@ -55,7 +58,44 @@ class PaperBroker:
 
     def get_account(self) -> AccountView:
         return AccountView(self.cash, self.equity, self.day_start_equity, self.reserved_cash,
-                           self.realized_pnl, deepcopy(self.positions), self.halted)
+                           self.realized_pnl, deepcopy(self.positions), self.halted,
+                           **self.capital_summary())
+
+    def capital_summary(self):
+        return self.capital.summary(self.equity, self.day_start_equity)
+
+    def apply_capital_flow(self, event_id, amount, occurred_at, *, history_verified=False):
+        """명시적으로 요청한 달러 입출금만 반영하며 잔고 차이를 추정하지 않는다.
+
+        실계좌 호출자는 엔진·계좌 잠금 안에서 영구 입출금 원장과 장부를 함께
+        저장한다. 요약 보관 모드에서는 영구 원장을 조회한 뒤에만
+        history_verified=True를 전달한다. 같은 ID의 재요청은 시각·현금을
+        변경하지 않고 기존 확인 기록을 반환한다.
+        """
+        previous = self.capital.existing(event_id, amount, occurred_at)
+        if previous is not None:
+            return previous
+        amount, stamp = decimal(amount, 'capital_flow'), aware(occurred_at)
+        if self.last_event_at is not None and stamp < self.last_event_at:
+            raise ValueError('입출금 시각은 마지막 장부 확인보다 과거일 수 없습니다.')
+        day = stamp.astimezone(ZoneInfo('America/New_York')).date().isoformat()
+        if self.session_date is not None and day < self.session_date:
+            raise ValueError('입출금으로 과거 거래일의 손익 기준을 바꿀 수 없습니다.')
+        if amount < 0 and -amount > max(ZERO, self.cash - self.reserved_cash):
+            raise ValueError('주문 예약금을 제외한 전략 현금보다 많이 출금할 수 없습니다.')
+        # 거래일 변경이 주문 취소나 손실 기준을 바꾸기 전에 복사본으로 검증한다.
+        # 입출금 검증 실패는 원래 장부를 전혀 변경하지 않는다.
+        updated = deepcopy(self.capital)
+        if self.session_date != day:
+            updated.start_day(self.equity)
+        receipt = updated.apply(event_id, amount, stamp, equity=self.equity,
+                                history_verified=history_verified)
+        self.roll_session(stamp)
+        self.capital = updated
+        self.cash += amount
+        self.last_event_at = stamp
+        self.check_daily_loss(stamp)
+        return receipt
 
     def get_positions(self) -> dict[str, FractionalPosition]:
         return deepcopy(self.positions)
@@ -77,6 +117,7 @@ class PaperBroker:
         if self.session_date is not None and day<self.session_date:
             raise ValueError('과거 거래일로 장부를 되돌려 손실 제한을 초기화할 수 없습니다.')
         if self.session_date != day:
+            self.capital.start_day(self.equity)
             self.session_date = day
             self.day_start_equity = self.equity
             self.halted = False
@@ -86,7 +127,16 @@ class PaperBroker:
 
     def check_daily_loss(self, now: datetime) -> bool:
         self.roll_session(now)
-        if self.equity <= self.day_start_equity * (1 - self.settings.daily_loss_limit):
+        daily_return = self.capital_summary()['daily_return']
+        if not self.capital.capital_revision:
+            reached = self.equity <= self.day_start_equity * (1 - self.settings.daily_loss_limit)
+        else:
+            reached = daily_return is None or daily_return <= -self.settings.daily_loss_limit
+            if not reached and daily_return < 0:
+                # 나눗셈 반올림으로 정확히 -2%인 손실을 놓치지 않는다.
+                # 수익률 1e-24 미만 차이에서만 보수적으로 한도 도달로 판단한다.
+                reached = daily_return.quantize(Decimal('1e-24'), rounding=ROUND_FLOOR) <= -self.settings.daily_loss_limit
+        if reached:
             self.halted = True
             for order in self.get_open_orders():
                 if order.intent.side == 'buy':
@@ -341,7 +391,9 @@ class PaperBroker:
         return {'ok': not issues, 'mode': 'paper', 'issues': issues, 'account': serialize(self.get_account())}
 
     def to_state(self) -> dict:
-        return serialize({'version': 2, 'mode': 'paper', 'settings': self.settings, 'cash': self.cash,
+        return serialize({'version': 3 if self.capital.capital_revision else 2,
+                          'mode': 'paper', 'settings': self.settings, 'cash': self.cash,
+                          'capital': self.capital.to_state(), **self.capital_summary(),
                           'equity': self.equity, 'day_start_equity': self.day_start_equity,
                           'reserved_cash': self.reserved_cash, 'realized_pnl': self.realized_pnl,
                           'session_date': self.session_date, 'halted': self.halted,
@@ -350,8 +402,11 @@ class PaperBroker:
 
     @classmethod
     def from_state(cls, state: dict, settings: PortfolioSettings | None = None) -> 'PaperBroker':
-        if state.get('mode') != 'paper' or state.get('version') not in {1,2}:
+        if state.get('mode') != 'paper' or state.get('version') not in SUPPORTED_STATE_VERSIONS:
             raise ValueError('지원하지 않는 모의 장부 형식입니다.')
+        if ((state.get('version') == 3 or state.get('capital_revision', 0) != 0)
+                and not isinstance(state.get('capital'), dict)):
+            raise ValueError('입출금 장부가 누락되었습니다.')
         stored_values = dict(state['settings'])
         if state['version'] == 1:
             stored_values['paper_fill_model'] = 'legacy_limit_v1'
@@ -363,6 +418,13 @@ class PaperBroker:
         result = cls(stored_settings)
         for name in ('cash', 'day_start_equity', 'realized_pnl'):
             setattr(result, name, decimal(state[name], name))
+        result.capital = CapitalLedger.from_state(state.get('capital'),
+            initial_capital=stored_settings.initial_cash, day_start_equity=result.day_start_equity)
+        if ('capital_revision' in state and (type(state['capital_revision']) is not int
+                or state['capital_revision'] != result.capital.capital_revision)):
+            raise ValueError('계좌와 입출금 장부의 변경 순번이 다릅니다.')
+        if result.capital.capital_revision and state['version'] != 3:
+            raise ValueError('입출금이 있는 장부는 버전 3으로 복구해야 합니다.')
         result.session_date = state.get('session_date')
         if type(state['halted']) is not bool:
             raise ValueError('저장된 위험 중지 상태가 올바르지 않습니다.')

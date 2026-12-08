@@ -50,7 +50,8 @@ def _open(repo_path, backend=None):
 
 
 def replay_session(input_path: Path, db_path: Path, universe_path: Path, *, strategy="pullback", resume=False,
-                   synthetic=False, backend=None, settings=None, use_news=True, use_market_filter=True, watchlist_history=None, exit_policy=None):
+                   synthetic=False, backend=None, settings=None, use_news=True, use_market_filter=True, watchlist_history=None, exit_policy=None,
+                   capital_flows=None):
     tape = input_path.read_bytes()
     identity = sha256(tape + b"\x00" + universe_path.read_bytes()).hexdigest()
     records = [json.loads(line) for line in tape.splitlines() if line.strip()]
@@ -62,6 +63,13 @@ def replay_session(input_path: Path, db_path: Path, universe_path: Path, *, stra
         previous = available
     if not records:
         raise ValueError("재생할 이벤트가 없습니다.")
+    from .backtest.capital_flows import normalize_flows, flow_document
+    from .portfolio.models import serialize
+    flows = normalize_flows(capital_flows, starts_at=event_time(records[0]), ends_at=event_time(records[-1]))
+    if flows:
+        # 입출금 일정 변경을 같은 장부의 재개로 오인하지 않도록 입력 식별에 포함한다.
+        identity = sha256(identity.encode() + b'\x00capital-flows-v1\x00' +
+                          json.dumps(flow_document(flows), sort_keys=True).encode()).hexdigest()
     universe = UniverseStore(universe_path)
     if not universe.members(event_time(records[0])):
         raise ValueError("첫 이벤트 당시 확인 가능한 구성 종목 이력이 없습니다. 현재 목록을 과거에 적용하지 않습니다.")
@@ -87,16 +95,38 @@ def replay_session(input_path: Path, db_path: Path, universe_path: Path, *, stra
         index = engine.cursor
         if type(index) is not int or not 0 <= index <= len(records):
             raise ValueError("저장된 재생 커서가 올바르지 않습니다.")
+        flow_index = repo.get_control('replay_capital_flow_cursor', 0)
+        if type(flow_index) is not int or not 0 <= flow_index <= len(flows):
+            raise ValueError('저장된 입출금 재생 커서가 올바르지 않습니다.')
+        expected_flows = sum(flow['occurred_at'] <= event_time(records[index-1]) for flow in flows) if index else 0
+        if flow_index != expected_flows or engine.broker.capital.capital_revision != flow_index:
+            raise ValueError('입출금 장부와 시장 자료 재생 커서가 일치하지 않습니다.')
+        for flow in flows[:flow_index]:
+            if engine.broker.capital.existing(flow['event_id'], flow['amount'], flow['occurred_at']) is None:
+                raise ValueError('이미 적용한 입출금의 확인 기록이 없습니다.')
         while index < len(records):
             now = event_time(records[index])
             end = index + 1
             while end < len(records) and event_time(records[end]) == now:
                 end += 1
-            engine.apply_batch(records[index:end], now, cursor=end)
+            # 입출금·성과 관측·시장 입력 커서를 함께 커밋한다. 재개 때 같은 입금이
+            # 다시 적용되지 않으며, 입출금만으로 가상의 시세·전략 판단을 만들지 않는다.
+            with repo.transaction():
+                while flow_index < len(flows) and flows[flow_index]['occurred_at'] <= now:
+                    flow = flows[flow_index]
+                    engine.broker.apply_capital_flow(flow['event_id'], flow['amount'], flow['occurred_at'])
+                    repo.record('account_snapshots', {'id': 'capital:' + flow['event_id'],
+                        'timestamp': flow['occurred_at'], 'capital_flow_id': flow['event_id'],
+                        **serialize(engine.broker.get_account())})
+                    flow_index += 1
+                engine.apply_batch(records[index:end], now, cursor=end)
+                if flows:
+                    repo.set_control('replay_capital_flow_cursor', flow_index)
             index = end
         return {"state": engine.broker.to_state(), "context": repo.get_control("sessionquant_context"),
                 "fills": jsonable(engine.broker.fills), "orders": jsonable(list(engine.broker.orders.values())),
                 "curve": repo.all("account_snapshots"), "regimes": repo.all("market_regimes"),
+                'capital_flows': flow_document(flows),
                 'risk_decisions':[row for row in repo.all('pipeline_status') if row.get('kind') == 'risk_decision']}
 
 

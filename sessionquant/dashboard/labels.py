@@ -250,6 +250,8 @@ COLUMNS = {
     'reasons':'사유','level':'수준','severity':'수준','error_type':'오류 종류','date':'날짜',
     'strategy':'전략','equity':'총자산','cash':'현금','realized_pnl':'매매 손익','net_pnl':'순손익',
     'unrealized_pnl':'평가 손익','total_return':'총수익률','return_pct':'수익률','win_rate':'승률',
+    'initial_capital':'최초 배정금','net_contributions':'순투입 자금','daily_pnl':'일간 투자손익',
+    'daily_return':'입출금 제외 일간 수익률','return_index':'입출금 제외 성과 지수','capital_revision':'자금 변경 번호',
     'trade_count':'거래 수','trades':'거래 수','max_drawdown':'최대 손실폭','profit_factor':'손익비',
     'received_at':'수신 시각','event_at':'발생 시각','published_at':'발행 시각','valid_until':'유효 시각',
     'started_at':'시작 시각','finished_at':'완료 시각','checked_at':'검사 시각','updated_at':'갱신 시각',

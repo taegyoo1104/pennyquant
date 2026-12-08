@@ -2,6 +2,7 @@
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+import sqlite3
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -11,6 +12,47 @@ from sessionquant.dashboard.home_returns import account_returns
 from sessionquant.dashboard.session_app import DashboardData, build_view, load_database
 from sessionquant.dashboard.trade_reasons import execution_reasons
 from sessionquant.database.repository import Repository
+
+
+@pytest.mark.parametrize('argument_limit', [64, 127])
+@pytest.mark.parametrize('wire_type', [str, bytes, dict])
+def test_wide_projection_works_with_older_sqlite_argument_limit(argument_limit, wire_type):
+    from sessionquant.database.dashboard_projection import STATE, decode, expression
+    money = '1000.00000000000000000001'
+    expected = {'environment':'LIVE_LOCAL', 'synthetic':False,
+        'broker':{'cash':money, 'equity':money, 'reserved_cash':None, 'version':3,
+            'capital_revision':1, 'net_contributions':'1000', 'net_pnl':'0.00000000000000000001',
+            'total_return':'0.10', 'daily_return':'0', 'positions':{},
+            'capital':{'capital_revision':1}, 'settings':{'initial_cash':'100'}}}
+    source = json.loads(json.dumps(expected))
+    source['broker']['capital']['events'] = [{'unused':'x'*1000}]*3000
+    source['unused_history'] = ['excluded']*1000
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.setlimit(sqlite3.SQLITE_LIMIT_FUNCTION_ARG, argument_limit)
+        raw = db.execute('SELECT '+expression(STATE, 'sqlite')+' FROM (SELECT ? AS payload)',
+                         (json.dumps(source),)).fetchone()[0]
+    assert len(raw) < 5000
+    wire = raw if wire_type is str else raw.encode() if wire_type is bytes else json.loads(raw)
+    assert decode(wire, STATE) == expected
+
+
+def test_small_order_and_pipeline_projections_keep_flat_codec_compatibility():
+    from sessionquant.database.dashboard_projection import ORDER, decode, expression
+    from sessionquant.database import pipeline_projection
+    payload = {'client_id':'order-1', 'intent':{'reason':'stop_loss'},
+               'status':None, 'approved':False, 'included_count':0, 'items':[1, 2]}
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.setlimit(sqlite3.SQLITE_LIMIT_FUNCTION_ARG, 127)
+        for sql, schema, expected in (
+            (expression(ORDER, 'sqlite'), ORDER,
+             {'client_id':'order-1', 'intent':{'reason':'stop_loss'}}),
+            (pipeline_projection.expression('sqlite'), pipeline_projection.SCHEMA,
+             {'status':None, 'approved':False, 'included_count':0, 'items_count':2}),
+        ):
+            raw = db.execute('SELECT '+sql+' FROM (SELECT ? AS payload)',
+                             (json.dumps(payload),)).fetchone()[0]
+            assert isinstance(json.loads(raw), list)
+            assert decode(raw, schema) == expected
 
 
 def ledger_fixture(now, count=1000):

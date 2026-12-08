@@ -95,7 +95,7 @@ def submission_guard(engine, config, commissions, storage=None):
         if not commissions.permits(now):
             raise CapabilityUnavailable('현재 계좌 수수료를 확인하지 못해 신규 매수를 보류합니다.')
         if (not engine.broker.orders and not engine.broker.positions
-                and engine.broker.account_cash < engine.broker.settings.initial_cash):
+                and engine.broker.account_cash < engine.broker.allocation_limit):
             raise CapabilityUnavailable('처음 운용할 전략 예산보다 실계좌 매수 가능 금액이 부족합니다.')
         control = engine.repo.get_control('trade_control_state', {}) or {}
         if (control.get('mode') != 'live' or control.get('account_seq') != engine.broker.account_seq
@@ -135,8 +135,10 @@ async def prepare_execution(engine, market, activation):
         if not commissions.permits(now):
             return False
         if (not engine.broker.orders and not engine.broker.positions
-                and engine.broker.account_cash < engine.broker.settings.initial_cash):
+                and engine.broker.account_cash < engine.broker.allocation_limit):
             return False
+        if engine.broker.capital.capital_revision:
+            return activation.eligibility_verifier(symbol, now, allocated_equity=engine.broker.allocation_limit)
         return activation.eligibility_verifier(symbol, now)
 
     engine.live_entry_check = entry_check
