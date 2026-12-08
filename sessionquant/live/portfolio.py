@@ -460,7 +460,8 @@ class LivePortfolioBroker(PaperBroker):
 class LiveOrderWorker:
     """같은 이벤트 루프에서 분봉 수집과 별도로 주문 접수·체결·취소를 확인한다."""
     def __init__(self, portfolio, broker, *, eligibility_verifier=None, submission_guard=None,
-                 persist_callback=None, before_poll=None, close_callback=None, poll_seconds=2, clock=None):
+                 persist_callback=None, before_poll=None, after_reconcile=None,
+                 close_callback=None, poll_seconds=2, clock=None):
         if not broker.multi_strategy or broker.market.account_seq != portfolio.account_seq:
             raise ValueError('동일 계좌의 전략 전용 실주문 어댑터가 필요합니다.')
         if not 1 <= poll_seconds <= 60:
@@ -470,6 +471,7 @@ class LiveOrderWorker:
         self.submission_guard = submission_guard
         self.persist_callback = persist_callback
         self.before_poll = before_poll
+        self.after_reconcile = after_reconcile
         self.close_callback = close_callback
         self.poll_seconds = poll_seconds
         self.clock = clock or portfolio.clock
@@ -530,6 +532,8 @@ class LiveOrderWorker:
                 p.ready = reconciled and not p.blockers
                 p.check_daily_loss(now)
                 p._save()
+                if self.after_reconcile is not None:
+                    self.after_reconcile(now)
                 if self.persist_callback is not None:
                     self.persist_callback(now)
                 if not reconciled or not b.armed:

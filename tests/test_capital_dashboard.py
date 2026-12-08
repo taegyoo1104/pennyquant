@@ -152,7 +152,11 @@ def test_capital_panel_does_not_reveal_finances_or_open_db_before_login(monkeypa
 def test_capital_panel_disables_unverified_or_running_engine(monkeypatch, tmp_path, revision, running):
     from sessionquant.dashboard import access
     monkeypatch.setattr(access, 'is_admin', lambda: True)
-    app = AppTest.from_string(panel_script(tmp_path/'private.db', revision=revision, running=running)).run()
+    monkeypatch.setenv('SQ_DB_BACKEND', 'sqlite')
+    path = tmp_path/'private.db'
+    with closing(Repository(path, backend='sqlite')):
+        pass
+    app = AppTest.from_string(panel_script(path, revision=revision, running=running)).run()
     assert not app.exception
     assert next(button for button in app.button if button.label == '자금 변경 요청').disabled
 

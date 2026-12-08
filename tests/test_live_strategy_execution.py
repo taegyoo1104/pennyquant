@@ -47,6 +47,9 @@ class FakeExecutionMarket:
     async def accounts(self):
         return [{'accountSeq': self.account_seq, 'accountType': 'BROKERAGE'}]
 
+    async def transactions_page(self, **kwargs):
+        return {'transactions': [], 'hasNext': False, 'nextCursor': None}
+
     def quantities(self):
         values = {key: Decimal(value) for key, value in self.external_positions.items()}
         for row in self.details.values():
