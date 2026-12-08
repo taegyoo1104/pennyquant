@@ -95,10 +95,73 @@ def configuration():
         result[name] = path.read_bytes()
     return result
 
-def fresh_preflight(descriptors):
+def helper_arguments(action, descriptors=None):
+    need(action in ('preflight', 'run'), 'INVALID_HELPER_ACTION')
+    arguments = [action, '--deployment-root', str(ROOT), '--image', IMAGE]
+    if action == 'preflight':
+        need(descriptors, 'PREFLIGHT_LOCKS_REQUIRED')
+        arguments += ['--lock-fds', ','.join(map(str, descriptors))]
+    else:
+        need(descriptors is None, 'UNEXPECTED_RUNTIME_LOCKS')
+        arguments += ['--execute', '--acknowledge-live-orders', '--confirm-account-seq', str(ACCOUNT)]
+    return arguments
+
+
+class ExistingDatabaseProcess:
+    """검증한 이전 도우미의 DB 준비 호출만 기존 DB 조회로 대체합니다."""
+    def __init__(self, helper, expected):
+        self.helper, self.expected = helper, expected
+
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+    def run(self, arguments, **kwargs):
+        compose = self.helper.compose_command(ROOT)
+        if arguments == compose + ['up', '-d', '--wait', '--wait-timeout', '240', 'live-db']:
+            need((kwargs.get('env') or {}).get('SQ_LIVE_IMAGE') == IMAGE, 'DATABASE_ENVIRONMENT_CHANGED')
+            need(databases(self.helper) == self.expected, 'DATABASE_CONTAINER_CHANGED')
+            print('기존 DB 정상 상태 확인 완료. DB 생성·재시작·이미지 변경은 하지 않습니다.', flush=True)
+            return subprocess.CompletedProcess(arguments, 0)
+        need(not ('compose' in arguments and 'up' in arguments), 'UNEXPECTED_DATABASE_START')
+        return subprocess.run(arguments, **kwargs)
+
+
+def prepare_checked_runner(archive, db_ids):
+    """실행 중인 서비스가 사용할 복구 도우미와 DB 식별 증거를 영구 보관합니다."""
+    source = Path(__file__).resolve()
+    private(source)
+    content = source.read_bytes()
+    runner = archive/'checked-runner.py'
+    with runner.open('xb') as output:
+        os.fchmod(output.fileno(), 0o600)
+        output.write(content); output.flush(); os.fsync(output.fileno())
+    receipt = archive/'database.json'
+    save(receipt, {'revision': REV, 'image': IMAGE, 'databases': db_ids,
+                   'runner_sha256': hashlib.sha256(content).hexdigest()})
+    return runner, receipt
+
+
+def checked_helper(action, receipt_path, descriptors=None):
+    receipt = Path(receipt_path)
+    need(receipt.name == 'database.json' and receipt.parent.parent == DATA/'recovery'
+         and re.fullmatch('restart-20261208-[0-9a-f]{32}', receipt.parent.name), 'INVALID_RUNNER_RECEIPT')
+    private_directory(receipt.parent.parent); private_directory(receipt.parent); private(receipt)
+    need(receipt.stat().st_size <= 65536, 'RUNNER_RECEIPT_TOO_LARGE')
+    value = json.loads(receipt.read_text())
+    runner = receipt.parent/'checked-runner.py'; private(runner)
+    need(Path(__file__).resolve() == runner and value.get('revision') == REV and value.get('image') == IMAGE
+         and hashlib.sha256(runner.read_bytes()).hexdigest() == value.get('runner_sha256'), 'RUNNER_RECEIPT_MISMATCH')
+    helper = load_helper()
+    need(databases(helper) == value.get('databases'), 'DATABASE_CONTAINER_CHANGED')
+    helper.subprocess = ExistingDatabaseProcess(helper, value['databases'])
+    # 기존 도우미의 잠금·복구 표시·컨테이너 감독·종료 처리는 그대로 실행합니다.
+    helper.main(helper_arguments(action, descriptors))
+
+
+def fresh_preflight(descriptors, runner, receipt):
     started = now()
-    process = subprocess.Popen(['/usr/bin/python3','-B',str(ROOT/'deploy/gcp/live_strategy.py'), 'preflight',
-        '--deployment-root', str(ROOT), '--image', IMAGE, '--lock-fds', ','.join(map(str, descriptors))],
+    process = subprocess.Popen(['/usr/bin/python3','-B',str(runner), '--checked-helper', 'preflight',
+        str(receipt), ','.join(map(str, descriptors))],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, pass_fds=descriptors)
     try:
         output, _ = process.communicate(timeout=600)
@@ -189,10 +252,11 @@ def clear_gate(owner):
     GATE.unlink()
     sync_directory(GATE.parent)
 
-def start(image, account):
+def start(image, account, runner, receipt):
+    need(image == IMAGE and account == ACCOUNT, 'RUNTIME_ARGUMENT_MISMATCH')
     run(['systemd-run','--quiet','--collect','--unit='+UNIT,'--property=Type=exec','--property=Restart=no',
-        '--property=KillMode=mixed','--property=TimeoutStopSec=240','/usr/bin/python3','-B',str(ROOT/'deploy/gcp/live_strategy.py'),
-        'run','--deployment-root',str(ROOT),'--image',image,'--execute','--acknowledge-live-orders','--confirm-account-seq',str(account)])
+        '--property=KillMode=mixed','--property=TimeoutStopSec=240','/usr/bin/python3','-B',str(runner),
+        '--checked-helper', 'run', str(receipt)])
 
 def verify_started(image, account, prior_trade, prior_marker, config, started):
     unit = service()
@@ -242,8 +306,10 @@ def databases(helper):
         need(db['State']['Running'] is True and db['State'].get('Health',{}).get('Status') == 'healthy', 'DATABASE_NOT_HEALTHY')
     db = inspected[0]; labels = db['Config'].get('Labels') or {}
     mysql_image = run(DOCKER+['image','inspect','mysql:8.4','--format','{{.Id}}'])
-    need(re.fullmatch(r'sha256:[0-9a-f]{64}', mysql_image) and db.get('Image') == mysql_image
-         and labels.get('com.docker.compose.image') == mysql_image, 'DATABASE_IMAGE_WOULD_CHANGE')
+    # Compose의 과거 이미지 표시는 현재 실행 이미지와 다를 수 있습니다.
+    # 복구에서는 compose up을 실행하지 않으며 실제 이미지와 컨테이너를 검사합니다.
+    need(re.fullmatch(r'sha256:[0-9a-f]{64}', mysql_image) and db.get('Image') == mysql_image,
+         'DATABASE_IMAGE_WOULD_CHANGE')
     need(db.get('Name') == '/'+LIVE and db['Config']['Image'] == 'mysql:8.4'
          and labels.get('com.docker.compose.project') == 'sessionquant-live'
          and labels.get('com.docker.compose.service') == 'live-db'
@@ -254,7 +320,8 @@ def databases(helper):
     need(image == IMAGE, 'IMAGE_ID_MISMATCH')
     expected = run(compose+['config','--hash','live-db'], env=env).split()
     need(expected == ['live-db', labels.get('com.docker.compose.config-hash')], 'DATABASE_WOULD_BE_RECREATED')
-    return {row['Name']: row['Id'] for row in inspected}
+    return {row['Name']: {'id': row['Id'], 'image': row['Image'], 'started_at': row['State']['StartedAt']}
+            for row in inspected}
 
 def image_and_handoff():
     need(run(DOCKER+['image','inspect',IMAGE,'--format','{{.Id}}']) == IMAGE, 'IMAGE_ID_MISMATCH')
@@ -302,18 +369,19 @@ def launch(helper):
             need(marker.get('status') == 'REVIEW_REQUIRED' and marker.get('image_id') == IMAGE
                  and re.fullmatch('[0-9a-f]{32}',marker.get('run_id','')), 'OLD_MARKER_IDENTITY_MISMATCH')
             validate_state_schema(read_ledger(ACCOUNT))
-            print('[중지 상태의 DB 새 로컬 백업·무결성 확인]',flush=True)
-            backup_path = fresh_backup(helper)
-            print('[새 주문 없는 사전 검사]',flush=True)
-            report, report_path = fresh_preflight(descriptors)
-            stopped_runtime(); validate_report(report)
-            need(configuration() == config and old_marker.read_bytes() == original_marker, 'CONFIGURATION_OR_MARKER_CHANGED')
-            need(databases(helper) == db_ids, 'DATABASE_CONTAINER_CHANGED')
-            state = read_ledger(ACCOUNT); validate_ledger(state,ACCOUNT)
             archive = DATA/'recovery'/('restart-20261208-'+owner)
             archive.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
             private_directory(archive.parent)
             archive.mkdir(mode=0o700)
+            runner, receipt = prepare_checked_runner(archive, db_ids)
+            print('[중지 상태의 DB 새 로컬 백업·무결성 확인]',flush=True)
+            backup_path = fresh_backup(helper)
+            print('[새 주문 없는 사전 검사]',flush=True)
+            report, report_path = fresh_preflight(descriptors, runner, receipt)
+            stopped_runtime(); validate_report(report)
+            need(configuration() == config and old_marker.read_bytes() == original_marker, 'CONFIGURATION_OR_MARKER_CHANGED')
+            need(databases(helper) == db_ids, 'DATABASE_CONTAINER_CHANGED')
+            state = read_ledger(ACCOUNT); validate_ledger(state,ACCOUNT)
             save(archive/'review.json',{'revision':REV,'image':IMAGE,'preflight_report':report_path,'backup':backup_path,
                                      'owner':owner,'checked_at':now().isoformat()})
             create_gate(owner,REV)
@@ -321,7 +389,7 @@ def launch(helper):
             sync_directory(archive); sync_directory(ETC)
         # 기존 CD와 같은 인계: 게이트가 다른 기동·신규 매수를 막은 상태에서 자식이 잠금을 얻습니다.
         print('[기존 검증 버전의 관리 서비스를 매매 대기로 시작]',flush=True); started = now()
-        start(IMAGE,ACCOUNT)
+        start(IMAGE,ACCOUNT,runner,receipt)
         deadline = time.monotonic()+180
         while True:
             try:
@@ -342,6 +410,14 @@ def main():
     need(os.geteuid() == 0 and os.uname().nodename.split('.')[0] == 'sessionquant-paper', 'WRONG_HOST_OR_USER'); os.umask(0o077)
     def interrupted(signum, frame): raise KeyboardInterrupt
     for signum in (signal.SIGTERM,signal.SIGHUP): signal.signal(signum,interrupted)
+    if len(sys.argv) in (4, 5) and sys.argv[1] == '--checked-helper':
+        action = sys.argv[2]
+        need((action == 'preflight' and len(sys.argv) == 5) or (action == 'run' and len(sys.argv) == 4),
+             'INVALID_HELPER_ARGUMENTS')
+        descriptors = tuple(map(int, sys.argv[4].split(','))) if action == 'preflight' else None
+        checked_helper(action, sys.argv[3], descriptors)
+        return
+    need(len(sys.argv) == 1, 'UNEXPECTED_ARGUMENTS')
     launch(load_helper())
 
 if __name__ == '__main__':

@@ -222,6 +222,7 @@ class HandoffTests(unittest.TestCase):
             'locks': self.locks, 'stopped_runtime': mock.Mock(),
             'image_and_handoff': mock.Mock(), 'databases': mock.Mock(return_value={'live':'db-id'}),
             'fresh_backup': mock.Mock(side_effect=lambda helper: self.events.append('backup') or '/backup.sql.gz'),
+            'prepare_checked_runner': mock.Mock(side_effect=lambda archive, ids: (archive/'checked-runner.py', archive/'database.json')),
             'read_ledger': mock.Mock(return_value=ledger()), 'private': mock.Mock(), 'private_directory': mock.Mock(),
             'create_gate': mock.Mock(side_effect=gate), 'clear_gate': mock.Mock(side_effect=clear),
             'start': mock.Mock(side_effect=self.start_runtime), 'verify_started': mock.Mock(side_effect=self.verify),
@@ -237,12 +238,13 @@ class HandoffTests(unittest.TestCase):
         finally:
             self.events.append(('release', names)); self.held.difference_update(names)
 
-    def fresh(self, descriptors):
+    def fresh(self, descriptors, runner, receipt):
         self.assertEqual(descriptors,(10,11,12,13,14)); self.events.append('preflight')
+        self.assertEqual(runner.parent, receipt.parent)
         self.assertTrue({'live-cd','cd','lifecycle','update','stop','backup','live-manual'} <= self.held)
         return report(), '/var/lib/sessionquant/live/reports/preflight-fixture.log'
 
-    def start_runtime(self, image, account):
+    def start_runtime(self, image, account, runner, receipt):
         self.events.append('start'); self.assertEqual(self.held,{'live-cd','cd'}); self.assertTrue(self.gate.exists())
         self.assertFalse((self.etc/'live-recovery-required').exists())
         self.assertEqual(image,IMAGE); self.assertEqual(account,ACCOUNT)
@@ -320,15 +322,21 @@ class InfrastructureTests(unittest.TestCase):
     def test_database_tag_change_prevents_compose_recreation(self):
         image = 'sha256:'+'a'*64
         db = {'Name':'/'+m.LIVE,'Id':'live-db-id','Image':image,
-              'State':{'Running':True,'Health':{'Status':'healthy'}},
+              'State':{'Running':True,'Health':{'Status':'healthy'},'StartedAt':'live-start'},
               'Config':{'Image':'mysql:8.4','Labels':{'com.docker.compose.project':'sessionquant-live',
                         'com.docker.compose.service':'live-db','com.docker.compose.image':image,
                         'com.docker.compose.config-hash':'known'}},
               'Mounts':[{'Type':'bind','Source':'/var/lib/sessionquant/live/mysql','Destination':'/var/lib/mysql','RW':True}]}
-        paper = {'Name':'/sessionquant-db-1','Id':'paper-db-id','State':{'Running':True,'Health':{'Status':'healthy'}}}
+        paper = {'Name':'/sessionquant-db-1','Id':'paper-db-id','Image':image,
+                 'State':{'Running':True,'Health':{'Status':'healthy'},'StartedAt':'paper-start'}}
         helper = SimpleNamespace(compose_command=lambda root:['compose'],image_environment=lambda image:({},IMAGE))
         with mock.patch.object(m, 'run', side_effect=[json.dumps([db,paper]),image,'live-db known']):
-            self.assertEqual(m.databases(helper), {'/'+m.LIVE:'live-db-id','/sessionquant-db-1':'paper-db-id'})
+            expected = {'/'+m.LIVE:{'id':'live-db-id','image':image,'started_at':'live-start'},
+                        '/sessionquant-db-1':{'id':'paper-db-id','image':image,'started_at':'paper-start'}}
+            self.assertEqual(m.databases(helper), expected)
+        db['Config']['Labels']['com.docker.compose.image'] = 'sha256:'+'c'*64
+        with mock.patch.object(m, 'run', side_effect=[json.dumps([db,paper]),image,'live-db known']):
+            self.assertEqual(m.databases(helper), expected)
         with mock.patch.object(m, 'run', side_effect=[json.dumps([db,paper]),'sha256:'+'b'*64]):
             with self.assertRaisesRegex(ValueError, 'DATABASE_IMAGE_WOULD_CHANGE'): m.databases(helper)
         with mock.patch.object(m, 'run', side_effect=[json.dumps([db,paper]),image,'live-db changed']):
@@ -352,6 +360,83 @@ class InfrastructureTests(unittest.TestCase):
             helper.backup = corrupt
             with mock.patch.object(m, 'DATA', data), mock.patch.object(m, 'private'):
                 with self.assertRaisesRegex(ValueError, 'BACKUP_MANIFEST_MISMATCH'): m.fresh_backup(helper)
+
+
+class ExistingDatabaseRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.compose = ['docker','--host','unix:///var/run/docker.sock','compose',
+                        '--project-name','sessionquant-live','-f',str(m.ROOT/'deploy/gcp/compose.live.yaml')]
+        self.expected = {'/live':{'id':'fixed-id','image':'fixed-image','started_at':'fixed-start'}}
+        self.helper = SimpleNamespace(compose_command=lambda root: self.compose)
+        self.proxy = m.ExistingDatabaseProcess(self.helper, self.expected)
+        self.up = self.compose+['up','-d','--wait','--wait-timeout','240','live-db']
+
+    def test_database_up_is_only_verified_never_executed(self):
+        with mock.patch.object(m, 'databases', return_value=self.expected) as inspect_db, \
+             mock.patch.object(m.subprocess, 'run') as execute:
+            result = self.proxy.run(self.up, env={'SQ_LIVE_IMAGE':IMAGE}, check=True, timeout=270,
+                                    stdin=m.subprocess.DEVNULL)
+        self.assertEqual(result.returncode,0)
+        inspect_db.assert_called_once_with(self.helper)
+        execute.assert_not_called()
+
+    def test_restarted_or_replaced_database_cannot_be_accepted(self):
+        for field in ('id','image','started_at'):
+            changed = copy.deepcopy(self.expected); changed['/live'][field] = 'changed'
+            with self.subTest(field=field), mock.patch.object(m, 'databases', return_value=changed), \
+                 mock.patch.object(m.subprocess,'run') as execute:
+                with self.assertRaisesRegex(ValueError,'DATABASE_CONTAINER_CHANGED'):
+                    self.proxy.run(self.up, env={'SQ_LIVE_IMAGE':IMAGE})
+                execute.assert_not_called()
+
+    def test_unhealthy_database_or_image_mismatch_never_starts_database(self):
+        with mock.patch.object(m,'databases',side_effect=ValueError('DATABASE_NOT_HEALTHY')), \
+             mock.patch.object(m.subprocess,'run') as execute:
+            with self.assertRaisesRegex(ValueError,'DATABASE_NOT_HEALTHY'):
+                self.proxy.run(self.up,env={'SQ_LIVE_IMAGE':IMAGE})
+            with self.assertRaisesRegex(ValueError,'DATABASE_ENVIRONMENT_CHANGED'):
+                self.proxy.run(self.up,env={'SQ_LIVE_IMAGE':'changed'})
+            execute.assert_not_called()
+
+    def test_unexpected_compose_up_is_rejected_and_other_operations_delegate(self):
+        for command in (self.compose+['up','-d','live-db'], self.up+['--force-recreate'],
+                        ['docker','compose','up','live-app']):
+            with self.subTest(command=command), mock.patch.object(m.subprocess,'run') as execute:
+                with self.assertRaisesRegex(ValueError,'UNEXPECTED_DATABASE_START'):
+                    self.proxy.run(command)
+                execute.assert_not_called()
+        with mock.patch.object(m.subprocess,'run',return_value='delegated') as execute:
+            self.assertEqual(self.proxy.run(self.compose+['ps'],timeout=7),'delegated')
+            execute.assert_called_once_with(self.compose+['ps'],timeout=7)
+        self.assertIs(self.proxy.Popen,m.subprocess.Popen)
+        self.assertIs(self.proxy.SubprocessError,m.subprocess.SubprocessError)
+
+    def test_helper_arguments_keep_preflight_unarmed_and_runtime_confirmation_exact(self):
+        preflight = m.helper_arguments('preflight',(10,11,12,13,14))
+        self.assertNotIn('--execute',preflight)
+        self.assertIn('10,11,12,13,14',preflight)
+        self.assertEqual(m.helper_arguments('run'),['run','--deployment-root',str(m.ROOT),'--image',IMAGE,
+            '--execute','--acknowledge-live-orders','--confirm-account-seq','1'])
+        for action,locks in (('setup',None),('preflight',None),('run',(1,))):
+            with self.subTest(action=action),self.assertRaises(ValueError):m.helper_arguments(action,locks)
+
+    def test_runner_receipt_integrity_and_old_helper_remain_bound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory); archive = data/'recovery'/('restart-20261208-'+'a'*32)
+            archive.mkdir(parents=True)
+            with mock.patch.object(m,'private'),mock.patch.object(m,'private_directory'):
+                runner,receipt = m.prepare_checked_runner(archive,self.expected)
+                self.assertEqual(runner.read_bytes(),Path(m.__file__).read_bytes())
+                helper = SimpleNamespace(main=mock.Mock())
+                with mock.patch.object(m,'DATA',data),mock.patch.object(m,'__file__',str(runner)), \
+                     mock.patch.object(m,'load_helper',return_value=helper), \
+                     mock.patch.object(m,'databases',return_value=self.expected):
+                    m.checked_helper('preflight',str(receipt),(10,11,12,13,14))
+                    helper.main.assert_called_once_with(m.helper_arguments('preflight',(10,11,12,13,14)))
+                    self.assertIsInstance(helper.subprocess,m.ExistingDatabaseProcess)
+                    runner.write_bytes(b'changed')
+                    with self.assertRaisesRegex(ValueError,'RUNNER_RECEIPT_MISMATCH'):
+                        m.checked_helper('run',str(receipt))
 
 
 if __name__ == '__main__': unittest.main(verbosity=2)
