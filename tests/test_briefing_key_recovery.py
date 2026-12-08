@@ -28,17 +28,15 @@ def repo(tmp_path):
 
 
 def inputs(now=NOW, *, changed=False):
-    return {'as_of': now.isoformat(), 'synthetic': True, 'strategy_name': 'pullback_simple',
-            'market': [{'id': 'market:none', 'status': 'NO_RECENT_ANALYZED_NEWS'}],
-            'strategy': [{'id': 'strategy:AAPL', 'symbol': 'AAPL',
-                          'blockers': ['changed' if changed else 'simple_rebound_missing']}],
-            'trades': [{'id': 'trades:none', 'status': 'NO_RECORDED_FILLS'}]}
-
+    return {'as_of': now.isoformat(), 'synthetic': True,
+            'market': [{'id': 'news:fixture', 'summary': '정정된 뉴스' if changed else '기존 뉴스',
+                        'published_at': NOW.isoformat(), 'analyzed_at': NOW.isoformat(),
+                        'llm_call_ids': ['news-analysis']}]}
 
 def completion(request):
     data = json.loads(json.loads(request.content)['messages'][-1]['content'])
     sections = {name: {'text': '기록된 자료를 설명합니다.', 'evidence_ids': [data[name][0]['id']]}
-                for name in ('market', 'strategy', 'trades')}
+                for name in ('market',)}
     return httpx.Response(200, json={
         'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(sections)}}],
         'usage': {'prompt_tokens': 10, 'completion_tokens': 10}})

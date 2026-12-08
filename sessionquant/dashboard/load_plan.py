@@ -17,7 +17,7 @@ CONTROLS = {
     'benchmark_stream': ('benchmark_trade_view_v1', '시장 흐름 실시간 차트'),
     'news_status': ('session_news_status', '뉴스 수집 상태'),
     'warmup': ('startup_data_warmup_v1', '자료 준비'),
-    'strategy_explanation': ('strategy_explanation_v1', 'AI 전략 설명'),
+    'strategy_explanation': ('strategy_explanation_v1', 'AI 뉴스 요약'),
     'auxiliary_storage': ('auxiliary_storage_budget_v1', '보조 기록 저장량'),
     'retention': ('data_retention_v1', '자료 정리 상태'),
 }

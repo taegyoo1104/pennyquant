@@ -188,7 +188,7 @@ def render_news_page(data, *, section='기업 뉴스'):
         return
     macro = section == '경제·정치·국제정세'
     st.subheader('경제·정치·국제정세 분석' if macro else '기업 뉴스 분석')
-    st.caption('저장된 기사 분류 · 계좌를 포함한 개인별 AI 브리핑은 관리자 로그인 후 확인합니다.')
+    st.caption('저장된 기사 분류와 분석 시각을 보여드립니다.')
     labels = {'POSITIVE': '긍정', 'BULLISH': '긍정', 'NEGATIVE': '부정', 'BEARISH': '부정',
               'NEUTRAL': '중립', 'MIXED': '혼재', 'UNKNOWN': '미확인'}
     rows = [{('주제' if macro else '종목'): TOPICS.get(row.get('topic'), '기타·미확인') if macro else row['symbol'],

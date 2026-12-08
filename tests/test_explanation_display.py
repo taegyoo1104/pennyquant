@@ -116,8 +116,9 @@ def test_home_briefing_renders_complete_long_saved_text_as_escaped_items(status)
     for line in text.splitlines():
         assert '<li>'+escape(line)+'</li>' in card
     assert '<script>' not in card and '…' not in card
-    assert all(label in card for label in ('시장 뉴스', '전략 상태', '최근 모의매매', '11.20 02:00 KST'))
-    assert card.count('<section') == 3
+    assert all(label in card for label in ('뉴스 요약', '11.20 02:00 KST'))
+    assert all(label not in card for label in ('전략 상태', '최근 모의매매', '반등을 기다립니다.', '모의매매 체결 기록입니다.'))
+    assert card.count('<section') == 1
     if status != 'SUCCEEDED':
         assert any('이전 분석 시점' in c.value for c in app.caption)
 

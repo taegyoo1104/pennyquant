@@ -87,17 +87,28 @@ def test_basis_is_bounded_and_ignores_invalid_duplicate_or_future_records():
 
 
 @pytest.mark.parametrize('function', ['render_explanation_summary', 'render_explanation'])
-def test_home_and_detail_explain_stale_record_without_querying_database(monkeypatch, function):
+@pytest.mark.parametrize('mode', ['paper', 'live'])
+@pytest.mark.parametrize('status', ['SUCCEEDED', 'GENERATING', 'BUDGET_BLOCKED'])
+def test_home_and_detail_show_only_saved_news_without_querying_database(monkeypatch, function, mode, status):
     def forbidden(*args, **kwargs):
         raise AssertionError('브리핑 표시는 추가 DB 조회를 하지 않습니다.')
     monkeypatch.setattr('sessionquant.database.repository.Repository', forbidden)
     monkeypatch.setattr('sessionquant.database.mysql_repository.MySQLRepository', forbidden)
     view = saved([{'id':'strategy:unavailable', 'status':'NO_CURRENT_DECISION', 'reason':'STALE',
                    'last_evaluated_at':'2026-12-01T17:50:00Z'}])
-    script = f'from sessionquant.dashboard.explanation_panel import {function}\n{function}({view!r})'
+    view['facts']['execution_mode'] = mode
+    view['facts']['trades'] = [{'id':'fill:private-account-fill','client_id':'private-account-order'}]
+    view['facts']['market'] = [{'id':'news:public-story','summary':'공개 가능한 뉴스 내용입니다.'}]
+    view = view if status == 'SUCCEEDED' else {'status':status, 'last_success':view, 'as_of':AS_OF}
+    script = f'from sessionquant.dashboard.explanation_panel import {function}\n{function}({view!r}, execution_mode={mode!r})'
     app = AppTest.from_string(script).run()
     assert not app.exception
-    html = '\n'.join(item.value for item in app.markdown)
-    assert '최근 2분 이내의 판단이 없습니다' in html and '12.02 02:50 KST' in html
-    assert INVENTED not in html
-    assert any('최근 전략 판단을 확인할 수 없어' in item.value for item in app.caption)
+    displayed = '\n'.join(str(item.value) for name in ('markdown','caption','info','json')
+                          for item in getattr(app,name))
+    assert '시장 뉴스 설명입니다.' in displayed and '뉴스 요약' in displayed
+    for hidden in (INVENTED, '최근 2분 이내의 판단이 없습니다', '12.02 02:50 KST',
+                   '최근 전략 판단을 확인할 수 없어', '모의 체결 설명입니다.', 'private-account-fill',
+                   'private-account-order', 'NO_CURRENT_DECISION'):
+        assert hidden not in displayed
+    for expander in app.expander:
+        assert all(hidden not in expander.label for hidden in ('전략', '매매', '체결'))

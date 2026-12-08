@@ -1,4 +1,4 @@
-"""최종 판단의 기준인 코드 결정과 구분된 저장 AI 설명이다."""
+"""저장된 뉴스 요약과 생성 상태를 표시한다."""
 import re
 from datetime import datetime
 from html import escape
@@ -243,16 +243,15 @@ def render_previous_attempt(view):
 
 
 def render_explanation_summary(view, *, execution_mode='paper'):
-    """갱신 실패를 표시하면서 마지막으로 성공한 설명을 유지한다."""
+    """갱신 실패를 표시하면서 마지막으로 성공한 뉴스 요약을 유지한다."""
     from .session_app import timestamp
     view = view or {}
     saved = saved_explanation(view)
-    st.markdown('<div class="sq-section"><h2>AI가 읽은 흐름</h2><p>뉴스와 전략을 쉽게 설명합니다</p></div>', unsafe_allow_html=True)
+    st.markdown('<div class="sq-section"><h2>AI가 읽은 흐름</h2><p>최근 뉴스를 쉽게 요약합니다</p></div>', unsafe_allow_html=True)
     if saved:
-        trade_title = '최근 실계좌 체결' if execution_mode == 'live' else '최근 모의매매'
-        content = ''.join(explanation_section(saved, key, title, execution_mode=execution_mode) for key, title in
-                          (('market', '시장 뉴스'), ('strategy', '전략 상태'), ('trades', trade_title)))
-        content = content or '<p>저장된 설명 본문이 없습니다.</p>'
+        # 이전 형식의 브리핑에도 뉴스만 표시하고 전략·계좌 기록은 읽지 않는다.
+        content = explanation_section(saved, 'market', '뉴스 요약')
+        content = content or '<p>저장된 뉴스 요약이 없습니다.</p>'
         detail = '마지막 분석 · 입력 기준 '+timestamp(saved.get('as_of'))
         if saved.get('synthetic_inputs'):
             detail += ' · 합성 자료 설명'
@@ -271,19 +270,14 @@ def render_explanation_summary(view, *, execution_mode='paper'):
     if saved and view.get('status') != 'SUCCEEDED':
         prefix = '새 분석 진행 중 · ' if view.get('status') == 'GENERATING' else '새 분석 대기 · '
         st.caption(prefix+explanation_status(view)+' 위 내용은 이전 분석 시점의 설명입니다.')
-    if saved and missing_strategy_decision(saved):
-        st.caption('전략 판단 기록이 없어 해당 부분은 AI의 원인 추정 대신 기록 상태를 표시합니다.')
-    elif saved and unavailable_strategy_decision(saved):
-        st.caption('최근 전략 판단을 확인할 수 없어 해당 부분은 기록 상태를 표시합니다.')
     render_previous_attempt(view)
-    st.caption('AI는 판단을 설명합니다. 매수·매도는 정한 전략과 주문 제한에 따라 결정합니다.')
+    st.caption('뉴스 요약은 저장된 기사와 분석을 바탕으로 작성합니다.')
 
 
 def render_explanation(view, *, execution_mode='paper'):
     if not view:return
     from .session_app import timestamp
-    trade_label = '실계좌 체결' if execution_mode == 'live' else '모의 체결'
-    with st.expander('AI 설명 · 시장 / 전략 판단 / '+trade_label,expanded=True):
+    with st.expander('AI 브리핑 · 뉴스 요약',expanded=True):
         if view.get('status')!='SUCCEEDED':
             st.caption(('대기 상태 확인 · ' if view.get('status') in SESSION_WAITS else '새 분석 시도 · 입력 시점 ')+timestamp(view.get('as_of')))
             st.info(explanation_status(view))
@@ -292,21 +286,17 @@ def render_explanation(view, *, execution_mode='paper'):
             if not view:
                 return
             st.caption('이전 분석 시점의 설명을 유지하고 있습니다.')
-        st.caption('입력 기준 '+timestamp(view.get('as_of'))+' · 저장된 시점의 AI 설명이며 주문을 결정하지 않습니다.')
+        st.caption('입력 기준 '+timestamp(view.get('as_of'))+' · 저장된 기사와 분석을 바탕으로 작성한 뉴스 요약입니다.')
         if view.get('synthetic_inputs'):st.info('합성 자료에 대한 설명 · 실제 시장 상황이 아닙니다.')
         st.caption('생성 '+timestamp(view.get('generated_at'))+' · 모델 '+str(view.get('model'))+
                    ' · 실제 호출 '+', '.join(view.get('llm_call_ids',[])))
-        for key,label in [('market','시장 상황'),('strategy','전략 판단'),('trades','매매 결과')]:
-            part=view.get('sections',{}).get(key,{})
-            content = explanation_section(view, key, label, execution_mode=execution_mode)
-            st.markdown('<div class="sq-ai">'+content+'</div>' if content else '**'+label+'** · 미확인',
-                        unsafe_allow_html=True)
-            st.caption('근거: '+', '.join(part.get('evidence_ids',[])))
-        if missing_strategy_decision(view):
-            st.caption('전략 판단 기록이 없어 해당 부분은 AI의 원인 추정 대신 기록 상태를 표시합니다.')
-        elif unavailable_strategy_decision(view):
-            st.caption('최근 전략 판단을 확인할 수 없어 해당 부분은 기록 상태를 표시합니다.')
-        with st.expander('설명에 사용한 기록'):
-            st.json(view.get('facts',{}))
-            st.caption('저장된 AI 원문 · 화면의 쉬운 이름과 기록 상태 안내를 적용하기 전입니다.')
-            st.json(view.get('sections',{}))
+        part=view.get('sections',{}).get('market',{})
+        content = explanation_section(view, 'market', '뉴스 요약')
+        st.markdown('<div class="sq-ai">'+content+'</div>' if content else '**뉴스 요약** · 미확인',
+                    unsafe_allow_html=True)
+        st.caption('근거: '+', '.join(part.get('evidence_ids',[])))
+        with st.expander('요약에 사용한 뉴스 기록'):
+            facts = view.get('facts') or {}
+            st.json({key:facts[key] for key in ('as_of', 'synthetic', 'market') if key in facts})
+            st.caption('저장된 뉴스 요약 원문 · 화면의 쉬운 이름을 적용하기 전입니다.')
+            st.json({'market':part})
