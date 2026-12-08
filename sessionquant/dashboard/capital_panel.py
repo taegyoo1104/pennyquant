@@ -23,7 +23,7 @@ def read_capital_sync_status(path):
     """개인 자금의 작은 상태 한 건만 읽고 거래 이력은 조회하지 않는다."""
     from ..database.repository import Repository
     from ..database.dashboard_read import read_budget
-    with closing(Repository(path, initialize=False)) as repo:
+    with closing(Repository(path, initialize=False, dashboard=True)) as repo:
         with read_budget(repo, seconds=2):
             return repo.get_control('live_capital_sync_status')
 

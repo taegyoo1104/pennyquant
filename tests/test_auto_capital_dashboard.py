@@ -40,8 +40,8 @@ def status_panel(monkeypatch):
         'reads': [], 'budgets': [], 'closed': 0, 'opened': 0, 'error': None}
 
     class StatusRepository:
-        def __init__(self, path, *, initialize):
-            assert initialize is False
+        def __init__(self, path, *, initialize, dashboard):
+            assert initialize is False and dashboard is True
             state['opened'] += 1
 
         def get_control(self, name):
