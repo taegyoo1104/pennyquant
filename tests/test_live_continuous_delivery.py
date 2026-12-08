@@ -175,7 +175,7 @@ def test_success_keeps_account_guard_backup_preflight_start_order(flow):
     assert events.index('build') < events.index('gate') < events.index('stop') < events.index('lock')
     assert events.index('lock') < events.index('backup') < events.index('preflight') < events.index('unlock')
     assert events.index('unlock') < events.index('start') < events.index('verify')
-    assert events.count('guard:running') == 2
+    assert events.count('guard:running') == 3
     assert 'guard:preflight' in events
     assert not cd.GATE.exists() and not (cd.STATE / 'attempt.json').exists()
     result = json.loads((cd.STATE / 'status.json').read_text())
@@ -221,6 +221,65 @@ def test_guard_change_after_build_clears_only_own_gate_and_does_not_stop(flow, m
     cd.deliver()
     assert 'stop' not in events and not cd.GATE.exists()
     assert not (cd.STATE / 'attempt.json').exists()
+
+
+def test_candidate_reader_is_checked_before_old_runtime_is_stopped(flow, monkeypatch):
+    cd, events = flow
+    checks = []
+    def guard(container_id, account, mode='running', value=None, **kwargs):
+        checks.append((container_id, account, mode, kwargs))
+        if container_id is None and mode == 'running':
+            assert cd.GATE.exists()
+            assert 'build' in events and 'stop' not in events
+            assert kwargs == {'compose': ['compose'], 'env': {'SQ_LIVE_IMAGE': IMAGE}}
+            events.append('candidate-reader')
+    monkeypatch.setattr(cd, 'guard', guard)
+    cd.deliver()
+    assert checks[:3] == [('old', 7, 'running', {}),
+        (None, 7, 'running', {'compose': ['compose'], 'env': {'SQ_LIVE_IMAGE': IMAGE}}),
+        ('old', 7, 'running', {})]
+    assert events.index('gate') < events.index('candidate-reader') < events.index('stop')
+    assert 'backup' in events and 'start' in events
+
+
+def test_unsupported_candidate_leaves_old_runtime_running_without_backup(flow, monkeypatch):
+    cd, events = flow
+    checks = []
+    def guard(container_id, account, mode='running', value=None, **kwargs):
+        checks.append((container_id, mode))
+        if container_id is None:
+            raise subprocess.CalledProcessError(1, 'private-command',
+                stderr='SQ_CHECK_FAILED=AUTO_CAPITAL_READER_UNSUPPORTED\n')
+    monkeypatch.setattr(cd, 'guard', guard)
+    cd.deliver()
+    assert checks == [('old', 'running'), (None, 'running')]
+    assert not any(step in events for step in ('stop', 'lock', 'backup', 'preflight', 'start'))
+    assert not cd.GATE.exists() and not (cd.STATE / 'attempt.json').exists()
+    status = json.loads((cd.STATE / 'status.json').read_text())
+    assert status['status'] == 'DEFERRED' and status['reason'] == 'PRESTOP_CONDITIONS_CHANGED'
+    assert status['check'] == 'AUTO_CAPITAL_READER_UNSUPPORTED'
+
+
+def test_candidate_image_identity_change_defers_before_stop(flow, monkeypatch):
+    cd, events = flow
+    monkeypatch.setattr(cd.live, 'image_environment', lambda image: ({'SQ_LIVE_IMAGE': 'wrong'}, 'wrong'))
+    cd.deliver()
+    assert 'stop' not in events and 'backup' not in events
+    assert not cd.GATE.exists() and not (cd.STATE / 'attempt.json').exists()
+    assert json.loads((cd.STATE / 'status.json').read_text())['status'] == 'DEFERRED'
+
+
+def test_candidate_guard_command_only_runs_read_only_check_without_dependencies(cd, monkeypatch):
+    command = Mock(return_value='{"account_seq": 7, "buy_blockers": []}')
+    monkeypatch.setattr(cd, 'run', command)
+    environment = {'SQ_LIVE_IMAGE': IMAGE}
+    cd.guard(None, 7, 'running', compose=['candidate-compose'], env=environment)
+    arguments = command.call_args.args[0]
+    assert arguments == ['candidate-compose', 'run', '--rm', '--no-deps', '-T', 'live-app',
+                         'python', '-', 'running', '7']
+    assert 'initialize=False, dashboard=True' in command.call_args.kwargs['input']
+    assert command.call_args.kwargs['env'] is environment
+    assert command.call_args.kwargs['timeout'] == 45
 
 
 def test_pending_ci_never_builds_or_stops(flow, monkeypatch):

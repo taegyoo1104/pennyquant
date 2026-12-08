@@ -61,6 +61,16 @@ def read_state(repo):
         "AND JSON_EXTRACT(pending.payload,'$.run_id')=JSON_EXTRACT(pq_controls.payload,'$.run_id') "
         "AND JSON_EXTRACT(pending.payload,'$.account_seq')=JSON_EXTRACT(pq_controls.payload,'$.account_seq') "
         "LIMIT 1),0)")
+    # 입출금 원문·거래 목록은 읽지 않는다. 고정 키의 형식·계좌·반영 번호만 조회한다.
+    for control, fields in (
+        ('live_capital_sync_status', ('enabled', 'status')),
+        ('live_capital_sync_v1', ('version', 'account_seq', 'capital_revision', 'baseline_at')),
+        ('live_capital_sync_cash_v1', ('version', 'account_seq', 'baseline_at', 'reserve')),
+    ):
+        selected = ','.join("'%s',JSON_EXTRACT(sync.payload,'$.%s')" % (key, key) for key in fields)
+        projection.append("'%s',IF(name='trade_control_state',(SELECT JSON_OBJECT(%s) "
+            "FROM pq_controls AS sync WHERE sync.namespace=pq_controls.namespace "
+            "AND sync.name='%s'),NULL)" % (control, selected, control))
     rows = repo._execute('SELECT /*+ MAX_EXECUTION_TIME(3000) */ name,JSON_OBJECT('
         + ','.join(projection) + ') FROM pq_controls WHERE namespace=%s AND name IN (%s,%s,%s,%s)',
         (repo.namespace, *NAMES), fetch='all')
@@ -121,6 +131,58 @@ def configuration_blockers(config, state, now):
     return config.configuration_blockers(now)
 
 
+def validate_auto_capital(trade, portfolio, account):
+    """조회 장애로 배포를 막지 않되 자동 입출금 장부를 모르는 이미지로 되돌리지 않는다."""
+    status = trade.get('live_capital_sync_status')
+    checkpoint = trade.get('live_capital_sync_v1')
+    cash = trade.get('live_capital_sync_cash_v1')
+    if status is None and checkpoint is None and cash is None:
+        return
+    need(isinstance(status, dict) and status.get('enabled') is True, 'AUTO_CAPITAL_SCHEMA')
+    try:
+        from sessionquant.live import capital_sync_state
+    except ImportError:
+        raise NotReady('AUTO_CAPITAL_READER_UNSUPPORTED') from None
+    versions = getattr(capital_sync_state, 'SUPPORTED_STATE_VERSIONS', ())
+    need(1 in versions, 'AUTO_CAPITAL_READER_UNSUPPORTED')
+    # 최초 기준을 만들기 전의 대기는 허용한다. 기준 두 행은 한 트랜잭션으로 저장한다.
+    if checkpoint is None and cash is None:
+        return
+    need(isinstance(checkpoint, dict) and isinstance(cash, dict), 'AUTO_CAPITAL_SCHEMA')
+    need(all(type(row.get('version')) is int and row['version'] == 1 for row in (checkpoint, cash)),
+         'AUTO_CAPITAL_SCHEMA')
+    need(all(type(row.get('account_seq')) is int and row['account_seq'] == account
+             for row in (checkpoint, cash)), 'AUTO_CAPITAL_ACCOUNT')
+    revision = checkpoint.get('capital_revision')
+    portfolio_revision = portfolio.get('capital_revision') or 0
+    need(type(revision) is int and revision >= 0 and revision == portfolio_revision,
+         'AUTO_CAPITAL_REVISION')
+    baseline = checkpoint.get('baseline_at')
+    try:
+        stamp = datetime.fromisoformat(baseline)
+        reserve = Decimal(cash.get('reserve')) if isinstance(cash.get('reserve'), str) else None
+    except (TypeError, ValueError, InvalidOperation):
+        raise NotReady('AUTO_CAPITAL_SCHEMA') from None
+    need(stamp.tzinfo is not None and cash.get('baseline_at') == baseline
+         and reserve is not None and reserve.is_finite() and reserve >= 0, 'AUTO_CAPITAL_SCHEMA')
+
+
+def preflight_blockers_match(value, config_blockers, trade):
+    """보류 중인 출금의 매수 차단은 유지하면서 해결 코드의 배포는 허용한다."""
+    expected = list(config_blockers)
+    if isinstance(value, list) and value == expected:
+        return True
+    # 계좌·장부·빈 포지션·지원 형식 검사는 validate에서 이미 확인했다.
+    # 현금 감소는 주문 활성화의 근거가 아니며 새 실행도 동기화 확인 전 매수를 막는다.
+    status = trade.get('live_capital_sync_status') or {}
+    return (isinstance(value, list)
+            and isinstance(status, dict) and status.get('enabled') is True
+            and status.get('status') in {'PENDING', 'REVIEW', 'UNAVAILABLE', 'WAITING_ACCOUNT'}
+            and isinstance(trade.get('live_capital_sync_v1'), dict)
+            and isinstance(trade.get('live_capital_sync_cash_v1'), dict)
+            and value == [*expected, '초기 배정 자금보다 달러 매수 가능 금액이 적음'])
+
+
 def validate(state, account, mode, now, *, value=None, config_blockers=()):
     need(type(account) is int and account > 0 and mode in {'running', 'preflight', 'started'}, 'ARGUMENT')
     need(set(state) == set(NAMES), 'MISSING_STATE')
@@ -131,6 +193,7 @@ def validate(state, account, mode, now, *, value=None, config_blockers=()):
     pending_capital = trade.get('pending_capital_commands', 0)
     need(type(pending_capital) is int and pending_capital == 0, 'PENDING_CAPITAL_ADJUSTMENT')
     validate_capital_schema(portfolio)
+    validate_auto_capital(trade, portfolio, account)
     need(portfolio.get('mode') == 'live' and all(type(row.get('account_seq')) is int
          and row['account_seq'] == account for row in (portfolio, broker)), 'ACCOUNT_MATCH')
     need(adapter.get('mode') == 'live' and adapter.get('reconciled') is True
@@ -155,7 +218,7 @@ def validate(state, account, mode, now, *, value=None, config_blockers=()):
         need(timestamp(value) <= timestamp(trade.get('started_at')) <= now, 'NEW_SESSION')
         need(trade.get('status') in {'WAITING', 'WARMING'}, 'NEW_SESSION_STATE')
     if mode == 'preflight':
-        need(isinstance(value, list) and value == list(config_blockers), 'PREFLIGHT_BLOCKERS')
+        need(preflight_blockers_match(value, config_blockers, trade), 'PREFLIGHT_BLOCKERS')
     return {'account_seq': account, 'buy_blockers': list(config_blockers)}
 
 

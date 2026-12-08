@@ -108,7 +108,9 @@ def safe_error(error):
         result['check'] = str(error)
     elif isinstance(error, subprocess.CalledProcessError):
         result['exit_code'] = error.returncode
-        known = {'ACCOUNT_MATCH', 'ARGUMENT', 'CALENDAR_UNCONFIRMED', 'CHECK_ERROR', 'EXIT_INTENTS',
+        known = {'ACCOUNT_MATCH', 'ARGUMENT', 'AUTO_CAPITAL_ACCOUNT', 'AUTO_CAPITAL_REVISION',
+                 'AUTO_CAPITAL_SCHEMA', 'AUTO_CAPITAL_READER_UNSUPPORTED',
+                 'CALENDAR_UNCONFIRMED', 'CHECK_ERROR', 'EXIT_INTENTS',
                  'FRESHNESS', 'MARKET_OPEN_NEAR', 'MARKET_WINDOW', 'MISSING_STATE', 'NEW_SESSION',
                  'NEW_SESSION_STATE', 'ORDERS', 'PENDING_SELL', 'POSITIONS', 'PREFLIGHT_BLOCKERS',
                  'RECONCILIATION', 'TRADE_STATE'}
@@ -510,6 +512,12 @@ def deliver():
             create_gate(owner, revision)
             gate_created = True
             phase = progress('PRESTOP', revision)
+            # 후보 이미지의 판독기로 같은 장부를 조회한다. 형식이 호환되지 않으면
+            # 기존 앱을 끄기 전에 보류하며 DB 초기화·사전 검사·주문은 실행하지 않는다.
+            candidate_compose = live.compose_command(root=release)
+            candidate_env, candidate_image = live.image_environment(image)
+            require(candidate_image == image, 'IMAGE_CHANGED')
+            guard(None, account, 'running', compose=candidate_compose, env=candidate_env)
             guard(old['Id'], account)
             configuration_unchanged(snapshot)
             phase = progress('STOP', revision)

@@ -9,6 +9,21 @@ from .trading_controls import KEY, command_is_pending
 
 ACTION = 'adjust_capital'
 TABLE = 'capital_flows'
+AUTO_SYNC_KEY = 'live_capital_sync_status'
+
+
+def _require_manual_capital_locked(repo):
+    """매매 제어 잠금 뒤 최신 자동 반영 상태를 읽어 두 방식의 중복 반영을 막는다."""
+    def check(status):
+        if status is None or (isinstance(status, dict) and status.get('enabled') is False):
+            return status
+        if isinstance(status, dict) and status.get('enabled') is True:
+            raise ValueError('입출금 자동 확인이 활성화되어 수동 자금 변경을 받지 않습니다. 자동 반영 상태를 확인하세요.')
+        raise ValueError('입출금 자동 확인 설정을 확인하지 못했습니다. 수동 자금 변경을 보류합니다.')
+
+    # MySQL의 일반 조회는 앞선 트랜잭션 스냅샷을 볼 수 있다. 같은 행의 현재
+    # 값을 잠금 조회하며 자동 반영과 동일하게 매매 제어 → 자동 상태 순서를 지킨다.
+    repo.update_control(AUTO_SYNC_KEY, check, None)
 
 
 def checked_amount(value):
@@ -99,6 +114,7 @@ def request_capital_adjustment(repo, *, amount, expected_revision, run_id,
     result = []
 
     def locked(control):
+        _require_manual_capital_locked(repo)
         account = control.get('account_seq')
         previous = repo.get_record('order_intents', cid)
         if previous is not None:
@@ -136,6 +152,7 @@ def apply_capital_command(repo, broker, control, request, now):
     result = []
 
     def locked(current):
+        _require_manual_capital_locked(repo)
         if any(current.get(key) != control.get(key) for key in ('mode', 'account_seq', 'run_id')):
             raise ValueError('자금 변경 중 실행 식별자가 바뀌었습니다.')
         if any(current.get(key) != control.get(key) for key in ('running', 'draining')):

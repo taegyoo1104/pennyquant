@@ -85,6 +85,61 @@ async def test_prepare_execution_uses_account_fee_for_all_risk_calculators_witho
     assert not env.repo.all('executions')
 
 
+async def test_automatic_deposit_changes_allocation_after_fresh_reconcile_without_order(session_env):
+    from test_capital_transactions import page, transaction
+    env = session_env
+    worker = await session.prepare_execution(env.engine, env.market, env.activation)
+    try:
+        assert env.repo.get_control('live_capital_sync_status')['status'] == 'CURRENT'
+        env.current[0] += timedelta(seconds=61)
+        row = transaction(transactionTime=env.clock().isoformat(), settlementDate='2026-12-04')
+        async def transactions(**kwargs):
+            return page([row])
+        env.market.transactions_page = transactions
+        env.market.cash = '1000'
+        await worker.poll_once()
+        assert env.portfolio.cash == 1000
+        assert env.portfolio.allocation_limit == 1000
+        assert env.portfolio.capital_summary()['net_pnl'] == 0
+        assert env.portfolio.capital_summary()['total_return'] == 0
+        assert env.repo.get_control('live_capital_sync_status')['status'] == 'APPLIED'
+        assert Decimal(env.repo.load_state()['broker']['cash']) == 1000
+        assert len(env.repo.all('capital_flows')) == 1
+        assert env.market.posts == []
+        env.current[0] += timedelta(seconds=61)
+        await worker.poll_once()
+        assert env.portfolio.cash == 1000
+        assert len(env.repo.all('capital_flows')) == 1
+    finally:
+        await worker.aclose()
+
+
+async def test_transaction_api_failure_blocks_queued_buy_but_allows_actual_quantity_sell(session_env):
+    env = session_env
+    worker = await session.prepare_execution(env.engine, env.market, env.activation)
+    try:
+        env.portfolio.submit_buy_with_quote(buy(), update_quote(env), env.clock())
+        await worker.poll_once()
+        env.market.fill('broker-1', qty='1')
+        await worker.poll_once()
+        assert env.portfolio.positions['AAPL'].qty == 1
+        async def unavailable(**kwargs):
+            raise CapabilityUnavailable('조회 장애')
+        env.market.transactions_page = unavailable
+        env.current[0] += timedelta(seconds=61)
+        env.portfolio.submit_buy_with_quote(buy('new-buy', 'MSFT', now=env.clock()),
+                                            update_quote(env, 'MSFT'), env.clock())
+        await worker.poll_once()
+        assert env.repo.get_control('live_capital_sync_status')['status'] == 'UNAVAILABLE'
+        assert not env.engine.live_entry_check('MSFT', env.clock())
+        assert len(env.market.posts) == 1
+        env.portfolio.submit_sell_with_quote(sell(now=env.clock()), update_quote(env), env.clock())
+        await worker.poll_once()
+        assert len(env.market.posts) == 2 and env.market.posts[-1][1]['side'] == 'SELL'
+    finally:
+        await worker.aclose()
+
+
 async def test_fee_failure_blocks_new_entry_but_confirms_pending_fill_and_allows_sell(session_env):
     env = session_env
     worker = await session.prepare_execution(env.engine, env.market, env.activation)

@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from time import monotonic
 
@@ -104,6 +104,8 @@ class TossMarketClient:
         self._token_lock = asyncio.Lock()
         # 보수적인 전역 호출 간격은 초당 1건으로 제한된 계좌 엔드포인트에도 맞는다.
         self.limiter = RateLimiter(1)
+        # 거래내역은 별도 TRANSACTION 그룹의 초당 5회 한도를 공유한다.
+        self.transaction_limiter = RateLimiter(5)
 
     async def access_token(self) -> str:
         async with self._token_lock:
@@ -131,7 +133,8 @@ class TossMarketClient:
             headers["X-Tossinvest-Account"] = str(self.account_seq)
         started = monotonic()
         try:
-            response = await get_readonly(self.client, BASE_URL + path, limiter=self.limiter,
+            limiter = self.transaction_limiter if path == '/api/v1/transactions' else self.limiter
+            response = await get_readonly(self.client, BASE_URL + path, limiter=limiter,
                                           headers=headers, params=params)
         except httpx.HTTPStatusError as exc:
             self._observe_read(path,exc.response,started)
@@ -237,6 +240,21 @@ class TossMarketClient:
 
     async def holdings(self):
         return await self._get("/api/v1/holdings", account=True)
+
+    async def transactions_page(self, *, from_date: date, to_date: date,
+                                cursor: str | None = None, limit: int = 100):
+        """선택한 계좌의 비매매 거래를 조회한다. 커서는 해석하거나 재작성하지 않는다."""
+        from ..live.capital_transactions import TRANSACTION_TYPES
+        if (type(from_date) is not date or type(to_date) is not date or from_date > to_date
+                or type(limit) is not int or not 1 <= limit <= 100):
+            raise ValueError('거래내역 조회 기간 또는 개수를 확인하세요.')
+        params = {'transactionTypes': ','.join(TRANSACTION_TYPES),
+                  'from': from_date.isoformat(), 'to': to_date.isoformat(), 'limit': limit}
+        if cursor is not None:
+            if not isinstance(cursor, str) or not cursor:
+                raise ValueError('거래내역 다음 페이지 커서를 확인하세요.')
+            params['cursor'] = cursor
+        return await self._get('/api/v1/transactions', params=params, account=True)
 
     async def orders(self, status: str = "OPEN", *, cursor: str | None = None):
         if status not in {"OPEN", "CLOSED"}:

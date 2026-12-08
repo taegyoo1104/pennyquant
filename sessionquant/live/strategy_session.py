@@ -9,6 +9,7 @@ from ..models import utc
 from ..portfolio.session import SessionExitManager
 from .broker import FractionalLiveBroker
 from .commissions import commission_day, load_commission_estimate
+from .capital_sync import CapitalSyncGate
 from .portfolio import LiveOrderWorker
 from .strategy_runtime import select_account
 from .storage import StorageGate
@@ -78,7 +79,7 @@ class CommissionGate:
         self.checked_at, self.available = now, True
 
 
-def submission_guard(engine, config, commissions, storage=None):
+def submission_guard(engine, config, commissions, storage=None, capital=None):
     """실제 전송 직전 검사다. 이미 접수된 주문의 체결 확인에는 적용하지 않는다."""
     def check(intent, now):
         now = utc(now)
@@ -91,7 +92,11 @@ def submission_guard(engine, config, commissions, storage=None):
             return True
         if storage is not None and not storage.permits(now):
             raise CapabilityUnavailable(storage.reason)
-        config.verify_entry(intent.symbol, now, amount=intent.amount)
+        if capital is not None and not capital.permits(now):
+            raise CapabilityUnavailable('계좌 입출금과 전략 배정금 확인 후 신규 매수를 재개합니다.')
+        config.verify_entry(intent.symbol, now, amount=intent.amount,
+                            **({'allocated_equity': engine.broker.allocation_limit}
+                               if engine.broker.capital.capital_revision else {}))
         if not commissions.permits(now):
             raise CapabilityUnavailable('현재 계좌 수수료를 확인하지 못해 신규 매수를 보류합니다.')
         if (not engine.broker.orders and not engine.broker.positions
@@ -128,11 +133,14 @@ async def prepare_execution(engine, market, activation):
     transport.min_entry_to_exit_minutes = engine.broker.settings.min_entry_to_exit_minutes
     commissions = CommissionGate(engine, market)
     storage = StorageGate()
+    capital = CapitalSyncGate(engine, market)
 
     def entry_check(symbol, now):
         if not storage.permits(now):
             return False
         if not commissions.permits(now):
+            return False
+        if not capital.permits(now):
             return False
         if (not engine.broker.orders and not engine.broker.positions
                 and engine.broker.account_cash < engine.broker.allocation_limit):
@@ -148,10 +156,19 @@ async def prepare_execution(engine, market, activation):
         # 중에는 네트워크 요청을 보내지 않으며 매도 의도도 동일 장부에서 유지한다.
         engine.tick(now)
 
+    async def before_poll(now):
+        await commissions.poll(now)
+        await capital.poll(now)
+
+    async def close():
+        await capital.aclose()
+        await commissions.aclose()
+
     worker = LiveOrderWorker(engine.broker, transport,
         persist_callback=persist, poll_seconds=activation.config.order_poll_seconds,
-        before_poll=commissions.poll, close_callback=commissions.aclose, eligibility_verifier=entry_check,
-        submission_guard=submission_guard(engine, activation.config, commissions, storage))
+        before_poll=before_poll, after_reconcile=capital.after_reconcile,
+        close_callback=close, eligibility_verifier=entry_check,
+        submission_guard=submission_guard(engine, activation.config, commissions, storage, capital))
     try:
         await worker.poll_once()
     except BaseException:
