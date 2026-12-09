@@ -496,6 +496,7 @@ class LiveOrderWorker:
                     or control.get('mode') != 'live' or control.get('account_seq') != p.account_seq
                     or control.get('armed') is not True):
                 raise CapabilityUnavailable('계좌·매매 시작 상태가 신규 매수를 허용하지 않습니다.')
+            self.broker.verify_eligibility(order.intent.symbol, now)
             if not self.eligibility_verifier(order.intent.symbol, now):
                 raise CapabilityUnavailable('실계좌 소수점 거래 자격을 확인하지 못했습니다.')
             if order.remaining_amount + p.settings.fees('buy', order.intent.amount) > self.broker.cash:

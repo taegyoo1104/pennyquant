@@ -154,6 +154,24 @@ def test_live_config_defaults_cannot_enable_orders():
     assert any('최소 주문' in x for x in blockers)
     assert any('자격' in x or '소수점' in x for x in blockers)
 
+
+@pytest.mark.parametrize('checked,allowed', [
+    ((NOW-timedelta(minutes=31)).isoformat(), True),
+    ((NOW-timedelta(days=365)).isoformat(), True),
+    ((NOW+timedelta(seconds=1)).isoformat(), False),
+    (None, False), ('invalid', False), ('2026-11-13T15:00:00', False),
+])
+def test_local_confirmation_does_not_expire_or_bypass_required_evidence(tmp_path, checked, allowed):
+    from sessionquant.market.universe import UniverseStore
+    config=load_live_config('config/live.local.yaml')
+    config.update(universe_path=tmp_path/'universe.json',minimum_amount=Decimal('1'),
+        eligibility_checked_at=checked,eligibility_evidence='본인 계좌에서 AAPL 소수점 매수 조건을 확인한 근거')
+    UniverseStore(config['universe_path']).refresh(['AAPL'],source='SYNTHETIC_FIXTURE',observed_at=NOW)
+    assert (not entry_blockers(config,NOW)) is allowed
+    assert config['eligibility_checked_at']==checked
+    config['eligibility_evidence']=''
+    assert '계좌 자격 확인 근거 필요' in entry_blockers(config,NOW)
+
 async def test_fractional_roundtrip_books_only_broker_fills(setup):
     repo,m,b=setup; await b.reconcile()
     await b.submit_order(buy(),buy_cap='5',eligibility_verified=True)
@@ -261,7 +279,8 @@ async def test_live_runtime_roundtrip_and_flags_with_mock_account(tmp_path,monke
     config=tmp_path/'live.yaml'; config.write_text(yaml.safe_dump(data))
     # 런타임과 브로커는 동일한 실제 벽시계를 사용한다. 검증에서는 같은 고정 시계를 주입한다.
     original_broker=runtime.FractionalLiveBroker
-    monkeypatch.setattr(runtime,'FractionalLiveBroker',lambda market,repo,armed=False:original_broker(market,repo,armed=armed,clock=lambda:Clock.now()))
+    monkeypatch.setattr(runtime,'FractionalLiveBroker',lambda market,repo,armed=False,**kw:
+        original_broker(market,repo,armed=armed,clock=lambda:Clock.now(),**kw))
     result=await runtime.live_local(config,execute=execute,confirm_account_seq=7,acknowledge=execute,max_polls=20,dashboard=True)
     assert result['closed'] is True and result['mode']=='live_test_paused'
     assert [p[1]['side'] for p in m.posts]==(['BUY','SELL'] if execute else [])

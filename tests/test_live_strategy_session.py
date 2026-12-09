@@ -51,7 +51,8 @@ async def session_env(tmp_path, monkeypatch):
                            control_state=control, quote_entry_guard=lambda symbol, now: True,
                            use_market_filter=False)
     market = CommissionMarket(clock)
-    config = SimpleNamespace(order_poll_seconds=2, verify_entry=lambda *args, **kwargs: True)
+    config = SimpleNamespace(order_poll_seconds=2, verify_entry=lambda *args, **kwargs: True,
+                             eligibility_checked_at=NOW.isoformat())
     activation = SimpleNamespace(account_seq=7, config=config, eligibility_verifier=lambda *args: True)
     monkeypatch.setattr(session, 'FractionalLiveBroker',
                         lambda *args, **kwargs: FractionalLiveBroker(*args, **kwargs, clock=clock))

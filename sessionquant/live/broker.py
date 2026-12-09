@@ -19,12 +19,14 @@ from ..collectors.common import CapabilityUnavailable, DataQualityError
 from ..collectors.toss_market import BASE_URL
 from ..models import symbol_valid, utc
 from ..portfolio.models import decimal
-from .order_errors import capture_rejection_details, sanitize_rejection_details
+from .order_errors import BROKER_ERROR_LABELS, capture_rejection_details, sanitize_rejection_details
 
 TERMINAL={'FILLED','CANCELED','REJECTED'}
 ACTIVE={'SUBMITTING','PENDING','PARTIAL_FILLED','PENDING_CANCEL'}
 CANCEL_ISSUES={'unknown_cancel','cancel_confirmation_rejected','cancel_confirmation_unresolved'}
 MINIMUM_BUY_AMOUNT = Decimal('1.00')
+SYMBOL_ELIGIBILITY_REJECTIONS = {'stock-restricted', 'market-not-supported-for-stock'}
+ACCOUNT_ELIGIBILITY_REJECTIONS = {'account-restricted', 'prerequisite-required'}
 
 @dataclass(frozen=True)
 class FractionalRequest:
@@ -60,7 +62,7 @@ class FractionalRequest:
 
 class FractionalLiveBroker:
     """실제 체결·수수료만 저장하며 시세로 체결을 생성하지 않는다."""
-    def __init__(self,market,repository,*,armed=False,clock=None,multi_strategy=False,max_positions=3):
+    def __init__(self,market,repository,*,armed=False,clock=None,multi_strategy=False,max_positions=3,eligibility_checked_at=None):
         if type(market.account_seq) is not int or market.account_seq<1: raise ValueError("유효한 계좌 선택이 필요합니다.")
         if type(armed) is not bool: raise ValueError("실주문 활성화 값은 불리언이어야 합니다.")
         if type(multi_strategy) is not bool or type(max_positions) is not int or not 1<=max_positions<=5:
@@ -69,6 +71,8 @@ class FractionalLiveBroker:
         self.state_key='fractional_strategy_v1' if multi_strategy else 'fractional_live_v1'
         self.market,self.repo,self.armed=market,repository,armed
         self.clock=clock or (lambda:datetime.now(timezone.utc))
+        self.eligibility_checked_at=eligibility_checked_at
+        self._eligibility_rejections={}
         self.min_entry_to_exit_minutes=30
         self.failed=False
         self.lock=asyncio.Lock()
@@ -77,6 +81,7 @@ class FractionalLiveBroker:
         if self.state['account_seq']!=market.account_seq:
             raise ValueError('실거래 장부의 계좌가 현재 선택한 계좌와 다릅니다.')
         for item in self.state['orders'].values():
+            self._remember_eligibility_rejection(item)
             if item['status']=='SUBMITTING': item['status']='UNKNOWN'
             # 이전 장부의 전역 취소 차단도 해당 주문의 확인 상태에 연결한다.
             if item.get('cancel_requested') and not item.get('cancel_resolved') and not item.get('cancel_issue'):
@@ -115,6 +120,48 @@ class FractionalLiveBroker:
             return list(dict.fromkeys([*blockers,'conditional_orders_unverified']))
         return blockers
 
+    def _remember_eligibility_rejection(self,item):
+        """기존 주문 장부에서 명시적 자격 제한만 색인한다. 별도 DB 조회는 하지 않는다."""
+        detail=sanitize_rejection_details(item.get('rejection'))
+        if item.get('status')!='REJECTED' or not detail or detail['stage']!='submission':
+            return
+        code=detail['code']
+        if code in ACCOUNT_ELIGIBILITY_REJECTIONS:
+            scope='*'
+        elif code in SYMBOL_ELIGIBILITY_REJECTIONS:
+            scope=item['request']['symbol']
+        else:
+            return
+        # 과거 장부에 응답 시각이 없으면 주문 생성 시각을 재확인 기준으로 추측하지 않는다.
+        # 처음 제한을 발견한 시각을 장부에 보관하여 이후 재시작에서도 기준을 유지한다.
+        if 'rejected_at' not in item:
+            item.setdefault('eligibility_restriction_observed_at',self.clock().isoformat())
+        try:
+            rejected_at=utc(item.get('rejected_at',item.get('eligibility_restriction_observed_at')))
+        except (ValueError,TypeError,KeyError,AttributeError):
+            rejected_at=None
+        previous=self._eligibility_rejections.get(scope)
+        if (previous is None or rejected_at is None
+                or (previous[0] is not None and rejected_at>=previous[0])):
+            self._eligibility_rejections[scope]=(rejected_at,code)
+
+    def eligibility_reconfirmation(self,now=None):
+        """거절 이후 확인 근거가 없는 범위만 반환한다. 날짜 경과로 만료시키지 않는다."""
+        now=utc(now or self.clock())
+        try:
+            checked=utc(self.eligibility_checked_at)
+        except (ValueError,TypeError,AttributeError):
+            checked=None
+        return {scope: code for scope,(rejected_at,code) in self._eligibility_rejections.items()
+                if checked is None or rejected_at is None or not rejected_at<checked<=now}
+
+    def verify_eligibility(self,symbol,now=None):
+        restrictions=self.eligibility_reconfirmation(now)
+        code=restrictions.get('*') or restrictions.get(symbol)
+        if code:
+            raise CapabilityUnavailable('신규 매수 자격 재확인 필요 · '+BROKER_ERROR_LABELS[code])
+        return True
+
     @contextmanager
     def _transaction(self):
         try:
@@ -133,6 +180,7 @@ class FractionalLiveBroker:
                     'live_orders_enabled':False,'activation':'invocation_only','reconciled':self.reconciled,
                     'halt_reasons':self.state['halt_reasons'],'observed_at':self.observed_at,
                     'entry_blockers':self.entry_blockers,
+                    'eligibility_reconfirmation':self.eligibility_reconfirmation(),
                     'positions':{k:str(v) for k,v in self.positions.items()},'cash_buying_power':str(self.cash)})
                 if self.multi_strategy:
                     self._saved_strategy_state=deepcopy(self.state)
@@ -487,6 +535,7 @@ class FractionalLiveBroker:
             self._require_write(for_exit=request.side=='SELL')
             if request.side=='BUY':
                 if eligibility_verified is not True: raise CapabilityUnavailable('계좌별 소수점 거래 자격 확인이 필요합니다.')
+                self.verify_eligibility(request.symbol)
                 from ..session_window import permits_new_entry
                 if not permits_new_entry(self.clock(),min_entry_to_exit_minutes=self.min_entry_to_exit_minutes): raise CapabilityUnavailable('청산 전 신규 매수 금지 구간입니다.')
                 self._check_dashboard_buy_gate(request.symbol)
@@ -518,6 +567,7 @@ class FractionalLiveBroker:
             if request.side=='BUY':
                 if not permits_new_entry(self.clock(),min_entry_to_exit_minutes=self.min_entry_to_exit_minutes): raise CapabilityUnavailable('신규 매수 마감 시각을 지났습니다.')
                 self._check_dashboard_buy_gate(request.symbol)
+                self.verify_eligibility(request.symbol)
             item={'request':request.payload(),'status':'SUBMITTING','order_id':None,
                 'ownership':'external' if external_position else 'managed',
                 'created_at':self.clock().isoformat(),'filled_quantity':'0','filled_amount':'0','commission':None,'tax':None}
@@ -529,6 +579,7 @@ class FractionalLiveBroker:
                     if not permits_new_entry(self.clock(),min_entry_to_exit_minutes=self.min_entry_to_exit_minutes):
                         raise CapabilityUnavailable('마감 시각 경과')
                     self._check_dashboard_buy_gate(request.symbol)
+                    self.verify_eligibility(request.symbol)
                     if before_submit is not None: before_submit()
                 except CapabilityUnavailable:
                     item.update(status='CANCELED',local_cancel_before_submit=True)
@@ -539,7 +590,8 @@ class FractionalLiveBroker:
                 # 불명확한 응답을 거절로 추측하지 않는다.
                 if response.status_code in {400,401,403,404,422,429}:
                     item.update(status='REJECTED',http_status=response.status_code,
-                                rejection=capture_rejection_details(response))
+                                rejected_at=self.clock().isoformat(),rejection=capture_rejection_details(response))
+                    self._remember_eligibility_rejection(item)
                 else:
                     response.raise_for_status(); result=response.json()['result']
                     if (result.get('clientOrderId')!=request.client_order_id or not isinstance(result.get('orderId'),str)
