@@ -24,7 +24,7 @@ def inputs():
 
 def response(data):
     result={key:{'text':'입력 기록에 따른 설명입니다.','evidence_ids':[data[key][0]['id']]}
-            for key in ('market','strategy','trades')}
+            for key in ('market',)}
     return {'choices':[{'finish_reason':'stop','message':{'content':json.dumps(result)}}],
             'usage':{'prompt_tokens':300,'completion_tokens':100}}
 
@@ -49,7 +49,7 @@ async def test_hourly_profile_keeps_interval_on_restart_without_daily_count_stop
                 api_key='fixture',client=client,clock=lambda:clock[0])
             first=await StrategyExplainer(repo,analyzer,settings).refresh(data,clock[0])
             assert first['status']=='SUCCEEDED' and len(calls)==1
-            data['strategy'][0]['blockers']=['changed']
+            data['market'][0]['summary']='새 뉴스 요약'
             clock[0]+=timedelta(minutes=59)
             data['as_of']=clock[0].isoformat()
             assert await StrategyExplainer(repo,analyzer,settings).refresh(data,clock[0]) is None
@@ -85,9 +85,9 @@ async def test_explanation_uses_audited_budgeted_transport_and_survives_restart(
         clock[0]=NOW+timedelta(minutes=2)
         restarted=StrategyExplainer(repo,analyzer,config)
         changed=deepcopy(data);changed['as_of']=clock[0].isoformat()
-        changed['strategy'][0]['evaluated_at']=clock[0].isoformat()
+        changed['strategy']=[{'evaluated_at':clock[0].isoformat(),'blockers':['new']}]
         assert await restarted.refresh(changed,clock[0]) is None
-        changed['strategy'][0]['blockers']=['another_condition']
+        changed['market'][0]['summary']='추가 뉴스 요약'
         assert (await restarted.refresh(changed,clock[0]))['status']=='DAILY_LIMIT'
         assert len(calls)==1
     repo.close()
@@ -97,7 +97,7 @@ async def test_explanation_uses_audited_budgeted_transport_and_survives_restart(
 async def test_explanation_failure_never_creates_order_or_fake_success(tmp_path,fault):
     data=inputs();payload=response(data);calls=[]
     parsed=json.loads(payload['choices'][0]['message']['content'])
-    if fault=='unknown_evidence':parsed['strategy']['evidence_ids']=['invented']
+    if fault=='unknown_evidence':parsed['market']['evidence_ids']=['invented']
     if fault=='order_instruction':parsed['place_order']={'symbol':'AAPL','qty':100}
     payload['choices'][0]['message']['content']=json.dumps(parsed)
     if fault=='truncated':payload['choices'][0]['finish_reason']='length'
@@ -156,8 +156,9 @@ def test_saved_explanation_is_visible_with_source_time_and_call_id(tmp_path,monk
     if not has_decision:
         data['strategy']=[{'id':'strategy:none','status':'NO_RECORDED_DECISION'}]
     sections=json.loads(response(data)['choices'][0]['message']['content'])
-    sections['strategy']['text']=("현재 전략 'pullback_simple'의 반등 조건을 확인 중입니다." if has_decision
-        else "현재 전략 'pullback_simple'은 기록된 결정이 없고 부정적 뉴스 때문에 매매가 막혔습니다.")
+    sections['strategy']={'text':("현재 전략 'pullback_simple'의 반등 조건을 확인 중입니다." if has_decision
+        else "현재 전략 'pullback_simple'은 기록된 결정이 없고 부정적 뉴스 때문에 매매가 막혔습니다."),
+        'evidence_ids':['strategy:legacy']}
     repo.set_control(VIEW,{'status':'SUCCEEDED','as_of':NOW.isoformat(),'generated_at':NOW.isoformat(),
         'model':'test-model','llm_call_ids':['test-call'],'facts':data,
         'sections':sections})
@@ -167,12 +168,13 @@ def test_saved_explanation_is_visible_with_source_time_and_call_id(tmp_path,monk
     assert not app.exception
     assert any('AI 브리핑' in e.value and '입력 기준' in e.value for e in app.markdown)
     summary=next(e.value for e in app.markdown if '<h3>AI 브리핑</h3>' in e.value)
-    expected='단순 눌림목' if has_decision else '기록된 전략 판단이 없습니다'
+    expected='입력 기록에 따른 설명입니다.'
     assert expected in summary and 'pullback_simple' not in summary
+    assert '기록된 전략 판단이 없습니다' not in summary and '전략 상태' not in summary
     assert '부정적 뉴스 때문에' not in summary
     app.radio(key='dashboard_page').set_value('뉴스·LLM').run()
     assert not app.exception
-    assert any('AI 설명 · 시장' in e.label for e in app.expander)
+    assert any('뉴스 요약' in e.label for e in app.expander)
     assert any('test-call' in c.value for c in app.caption)
     assert any(expected in text.value for text in app.markdown)
     assert not any('pullback_simple' in text.value for text in app.markdown)
@@ -199,7 +201,7 @@ async def test_saved_success_survives_limits_restart_and_next_success(tmp_path):
         first=deepcopy(await StrategyExplainer(repo,analyzer,config).refresh(data,NOW))
         for code in ('HOURLY_CALL_CAP','DAILY_CALL_CAP','MONTHLY_COST_CAP','PROVIDER_COOLDOWN'):
             clock[0]+=timedelta(minutes=2);fault[0]=code
-            data['strategy'][0]['blockers']=[code];data['as_of']=clock[0].isoformat()
+            data['market'][0]['summary']='바뀐 뉴스 '+code;data['as_of']=clock[0].isoformat()
             result=await StrategyExplainer(repo,analyzer,config).refresh(data,clock[0])
             assert result['status']=='BUDGET_BLOCKED' and result['limit_reason']==code
             assert saved_explanation(result)==first
@@ -274,7 +276,7 @@ async def test_returning_to_saved_facts_clears_failed_refresh_without_another_ca
             raise BudgetBlocked('cap',code='HOURLY_CALL_CAP')
         analyzer.ledger.reserve=blocked
         clock[0]+=timedelta(minutes=2)
-        changed=deepcopy(data);changed['strategy'][0]['blockers']=['changed']
+        changed=deepcopy(data);changed['market'][0]['summary']='바뀐 뉴스'
         changed['as_of']=clock[0].isoformat()
         failed=await StrategyExplainer(repo,analyzer,config).refresh(changed,clock[0])
         assert failed['status']=='BUDGET_BLOCKED'

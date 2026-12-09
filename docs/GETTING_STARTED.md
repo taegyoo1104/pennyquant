@@ -51,7 +51,7 @@ python -m sessionquant dashboard --backend sqlite --db data/strategy-demo-01/ent
 | --- | --- |
 | 토스 API Client ID·Secret, 허용 IP | 웹소켓 호가와 REST 분봉·거래대금 조회 |
 | MySQL 8 | 시세·뉴스·모의매매 기록 저장. [로컬 MySQL 설정](reference/MYSQL_LOCAL.md) 참고 |
-| OpenAI API 키와 사용 가능한 크레딧 | 뉴스 분석·전략 설명. [뉴스·AI 설정](reference/NEWS_SETUP.md) 참고 |
+| OpenAI API 키와 사용 가능한 크레딧 | 뉴스 분석·뉴스 요약. [뉴스·AI 설정](reference/NEWS_SETUP.md) 참고 |
 | SEC 연락처 식별자, 사용할 RSS 등 | 실제 기업 뉴스·공시 수집 |
 | Alpaca·FRED 등 선택 설정 | 해당 공급자를 사용할 때만 준비 |
 

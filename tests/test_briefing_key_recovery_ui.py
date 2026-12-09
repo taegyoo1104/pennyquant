@@ -24,6 +24,7 @@ NOW = datetime(2026, 12, 4, 16, tzinfo=timezone.utc)
 PASSWORD = 'briefing-test-password-only'
 KEY = 'fixture-key-do-not-display'
 PRIVATE = '관리자만 확인할 체결 기록입니다.'
+NEWS = '저장된 뉴스 근거에 따른 요약입니다.'
 SETTINGS = {'enabled': True, 'regular_session_only': True,
             'min_interval_seconds': 3600, 'max_attempts_per_day': None}
 
@@ -53,9 +54,7 @@ def _inputs(now=NOW):
 
 
 def _response(data):
-    sections = {name: {'text': PRIVATE if name == 'trades' else '저장된 근거에 따른 설명입니다.',
-                      'evidence_ids': [data[name][0]['id']]}
-                for name in ('market', 'strategy', 'trades')}
+    sections = {'market': {'text': NEWS, 'evidence_ids': [data['market'][0]['id']]}}
     return {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(sections)}}],
             'usage': {'prompt_tokens': 300, 'completion_tokens': 100}}
 
@@ -130,7 +129,7 @@ async def test_key_recovery_reaches_stored_generating_then_home_success_without_
         assert completed['status'] == 'SUCCEEDED' and len(calls) == 1
         _assert_private_status(path, 'SUCCEEDED')
         success = _text(_home(path))
-        assert PRIVATE in success and 'AI 브리핑을 생성하고 있습니다.' not in success
+        assert NEWS in success and PRIVATE not in success and 'AI 브리핑을 생성하고 있습니다.' not in success
         assert KEY not in success and 'AI 연결 설정이 필요합니다.' not in success
         assert len(repo.recent('llm_calls', limit=10)) == 1
         assert not repo.all('orders') and not repo.all('executions')
@@ -174,7 +173,7 @@ async def test_generating_preserves_last_success_in_actual_home(live_db):
             pending = _assert_private_status(path, 'GENERATING')
             assert pending['last_success'] == saved
             displayed = _text(_home(path))
-            assert PRIVATE in displayed
+            assert NEWS in displayed and PRIVATE not in displayed
             assert 'AI 브리핑을 생성하고 있습니다.' in displayed
             assert '이전 분석 시점의 설명입니다.' in displayed
             assert '새 분석 대기 · AI 브리핑을 생성' not in displayed

@@ -1,4 +1,4 @@
-"""브리핑은 수집·엔진 처리 뒤의 실제 기준 시각으로 최근 평가를 읽는다."""
+"""뉴스 브리핑은 시세 수신 시각 대신 수집·처리 뒤의 실제 기준 시각을 사용한다."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -72,9 +72,9 @@ async def test_runtime_briefing_uses_one_fresh_clock_after_market_batch_and_tick
     captured = [(data, now, frame, saved) for data, now, frame, saved in briefings if saved]
     assert len(captured) == 1
     data, now, frame, saved = captured[0]
-    assert frame is None  # 빈 점검 틱 이후에도 마지막 평가가 설명 입력에 남아야 한다.
-    assert data['strategy'][0]['id'] == 'decision:AAPL'
+    assert frame is None  # 빈 점검 틱까지 처리한 이후에 브리핑 기준 시각을 읽는다.
     evaluated = utc(saved[0]['evaluated_at'])
-    assert data['strategy'][0]['evaluated_at'] == saved[0]['evaluated_at']
-    assert evaluated < utc(data['as_of']) == now
+    assert opened <= evaluated < utc(data['as_of']) == now
+    assert set(data) == {'as_of', 'synthetic', 'market'}
+    assert data['market'][0]['status'] == 'NO_RECENT_ANALYZED_NEWS'
     assert not engines[0].broker.orders and not engines[0].broker.fills

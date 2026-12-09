@@ -174,7 +174,7 @@ def _home_news(data):
                 st.link_button('기사 원문', row['url'])
     if complete and not analyses and not data.get('news'):
         st.info('새 뉴스와 분석 기록이 준비되면 표시합니다.')
-    st.caption('계좌·보유·매매 정보를 반영한 개인별 AI 브리핑은 관리자 로그인 후 확인합니다.')
+    st.caption('최근 수집한 뉴스와 저장된 분석을 보여드립니다.')
 
 
 def render_live_public(path, *, selected_page=None, selected_panel=None, auto_refresh=True):
