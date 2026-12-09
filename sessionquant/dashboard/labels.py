@@ -160,7 +160,7 @@ LABELS = {
     'quote_timestamp_conflict':'같은 시각의 호가 값 충돌 · 새 호가 대기',
     'runtime_clock_rollback':'실행 시각이 뒤로 바뀌어 체결 대기',
     'runtime_clock_unavailable':'주문 직전 시각을 확인하지 못해 체결 대기',
-    'runtime_instrument_eligibility_restricted':'거래 자격 만료 또는 제한으로 매수 보류',
+    'runtime_instrument_eligibility_restricted':'거래 자격 확인 필요 또는 제한으로 매수 보류',
     'live_entry_unverified':'실계좌 주문 조건 미확인 · 허용 종목·계좌·수수료 확인 중',
     'runtime_order_no_longer_active':'주문 유효기간 또는 취소 확정 시각이 지나 모의 체결 보류',
     'runtime_quote_stale_or_invalid':'주문 직전 호가가 오래되거나 유효하지 않아 체결 대기',

@@ -67,11 +67,19 @@ def test_missing_proof_is_reportable_but_cannot_authorize_a_buy(live_yaml):
 
 
 @pytest.mark.parametrize('age,allowed', [(0, True), (1800, True), (1801, True),
-                                       (10 * 3600, True), (12 * 3600, False), (-1, False)])
-def test_account_evidence_has_bounded_time_window(live_yaml, age, allowed):
+                                       (12 * 3600, True), (365 * 86400, True), (-1, False)])
+def test_account_evidence_does_not_expire_but_rejects_future(live_yaml, age, allowed):
     checked = (NOW - timedelta(seconds=age)).isoformat()
     config = load_live_strategy_config(live_yaml(eligibility_checked_at=checked))
     assert (not config.entry_blockers('AAPL', NOW, amount='20')) == allowed
+    assert config.eligibility_checked_at == checked
+
+
+@pytest.mark.parametrize('checked', [None, '', 'not-a-date', '2026-12-03T15:00:00'])
+def test_missing_malformed_or_naive_confirmation_cannot_authorize_a_buy(live_yaml, checked):
+    config = load_live_strategy_config(live_yaml(eligibility_checked_at=checked))
+    with pytest.raises(CapabilityUnavailable, match='확인 시각 필요'):
+        config.verify_entry('AAPL', NOW, amount='20')
 
 
 @pytest.mark.parametrize('checked,entry', [
@@ -87,22 +95,25 @@ def test_premarket_proof_remains_valid_at_entry_start_after_75_minutes(live_yaml
 
 @pytest.mark.parametrize('checked,now,allowed', [
     ('2026-12-03T23:30:00+00:00', '2026-12-04T00:15:00+00:00', True),
-    ('2026-12-04T04:59:00+00:00', '2026-12-04T05:00:00+00:00', False),
-    ('2026-07-06T03:59:00+00:00', '2026-07-06T04:00:00+00:00', False),
-    ('2026-12-02T21:00:00+00:00', '2026-12-03T16:00:00+00:00', False),
+    ('2026-12-04T04:59:00+00:00', '2026-12-04T05:00:00+00:00', True),
+    ('2026-07-06T03:59:00+00:00', '2026-07-06T04:00:00+00:00', True),
+    ('2026-12-02T21:00:00+00:00', '2026-12-03T16:00:00+00:00', True),
     ('2026-12-03T16:00:01+00:00', '2026-12-03T16:00:00+00:00', False),
 ])
-def test_proof_expiry_follows_new_york_date_and_rejects_future(live_yaml, checked, now, allowed):
+def test_new_york_date_change_does_not_expire_proof(live_yaml, checked, now, allowed):
     config = load_live_strategy_config(live_yaml(eligibility_checked_at=checked))
     assert (not config.entry_blockers('AAPL', datetime.fromisoformat(now), amount='20')) == allowed
 
 
-@pytest.mark.parametrize('seconds,allowed', [(24 * 3600, True), (24 * 3600 + 1, False)])
-def test_long_day_at_dst_end_still_cannot_extend_proof_past_24_hours(live_yaml, seconds, allowed):
-    # 서머타임 종료 날짜는 25시간이다. 거래 시간 검사는 별도이고 근거의 최대 나이는 24시간이다.
+@pytest.mark.parametrize('seconds', [24 * 3600, 24 * 3600 + 1, 25 * 3600])
+def test_confirmation_survives_dst_change_and_config_reload(live_yaml, seconds):
+    # 서머타임 전환과 재시작도 최초 확인 근거를 만료시키거나 갱신하지 않는다.
     checked = datetime(2026, 11, 1, 4, tzinfo=timezone.utc)
-    config = load_live_strategy_config(live_yaml(eligibility_checked_at=checked.isoformat()))
-    assert (not config.entry_blockers('AAPL', checked + timedelta(seconds=seconds), amount='20')) == allowed
+    path = live_yaml(eligibility_checked_at=checked.isoformat())
+    for _ in range(2):
+        config = load_live_strategy_config(path)
+        assert config.verify_entry('AAPL', checked + timedelta(seconds=seconds), amount='20')
+        assert config.eligibility_checked_at == checked.isoformat()
 
 
 def test_allowlist_and_minimum_are_enforced_at_each_entry(live_yaml):
@@ -124,8 +135,7 @@ def test_multiple_verified_symbols_keep_existing_focus_and_risk_limits(live_yaml
     assert config.settings.max_positions == 3 and config.settings.initial_cash == Decimal('100')
     with pytest.raises(CapabilityUnavailable, match='허용 종목'):
         config.verify_entry('AAPL', NOW, amount='20')
-    with pytest.raises(CapabilityUnavailable, match='같은 미국 날짜'):
-        config.verify_entry('MSFT', NOW + timedelta(days=1), amount='20')
+    assert config.verify_entry('MSFT', NOW + timedelta(days=1), amount='20')
 
 
 def test_verified_symbol_pool_has_explicit_fifty_symbol_cap(live_yaml):

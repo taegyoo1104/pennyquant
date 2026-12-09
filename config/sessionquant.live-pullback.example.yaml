@@ -7,7 +7,8 @@ db_path: ../data/sessionquant-live-pullback-v1.db
 # 빈 목록은 미설정 상태로, 사전 검사에 표시되며 신규 매수는 허용되지 않습니다.
 allowed_symbols: []
 # 본인 계좌의 현재 최소 금액과 위 종목의 소수점 주문 자격을 확인한 뒤 작성합니다.
-# 확인하지 않은 값을 추정하거나 시각만 새로 바꾸지 않습니다.
+# 확인 근거는 날짜 변경·재시작으로 만료되지 않습니다. 새 종목을 추가하거나
+# 증권사가 자격 제한을 알린 뒤에는 실제 조건을 다시 확인하며 시각만 바꾸지 않습니다.
 minimum_amount: null
 eligibility_checked_at: null
 eligibility_evidence: ''

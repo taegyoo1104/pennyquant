@@ -129,13 +129,15 @@ async def prepare_execution(engine, market, activation):
     if selected != activation.account_seq:
         raise CapabilityUnavailable('선택한 실계좌가 실행 계좌와 다릅니다.')
     transport = FractionalLiveBroker(market, engine.repo, armed=True, multi_strategy=True,
-                                    max_positions=engine.broker.settings.max_positions)
+                                    max_positions=engine.broker.settings.max_positions,
+                                    eligibility_checked_at=activation.config.eligibility_checked_at)
     transport.min_entry_to_exit_minutes = engine.broker.settings.min_entry_to_exit_minutes
     commissions = CommissionGate(engine, market)
     storage = StorageGate()
     capital = CapitalSyncGate(engine, market)
 
     def entry_check(symbol, now):
+        transport.verify_eligibility(symbol, now)
         if not storage.permits(now):
             return False
         if not commissions.permits(now):

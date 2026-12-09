@@ -112,7 +112,8 @@ async def preflight(config: LiveStrategyConfig):
             stack.enter_context(account_lease(repo, account_seq))
             bind_live_identity(repo, config, account_seq)
             broker = FractionalLiveBroker(market, repo, armed=False, multi_strategy=True,
-                                         max_positions=config.settings.max_positions)
+                                         max_positions=config.settings.max_positions,
+                                         eligibility_checked_at=config.eligibility_checked_at)
             reconciled = await broker.reconcile()
             await broker.refresh_entry_constraints(wait=True)
             now = datetime.now(timezone.utc)
@@ -151,6 +152,7 @@ async def preflight(config: LiveStrategyConfig):
                       'allocated_cash': str(portfolio.allocation_limit),
                       'capital': jsonable(portfolio.capital_summary()),
                       'allowed_symbols': list(config.allowed_symbols),
+                      'eligibility_reconfirmation': broker.eligibility_reconfirmation(now),
                       'symbol_configuration_status': 'CONFIGURED' if config.allowed_symbols else 'UNCONFIGURED',
                       'storage_supervised': storage.supervised,
                       'storage_ready': storage_ready if storage.supervised else None,
@@ -188,7 +190,7 @@ async def live_strategy(config_path, *, execute=False, acknowledge=False, confir
     finally:
         await market.aclose()
     activation = LiveStrategyActivation(config, account_seq, acknowledge)
-    # 자격 만료는 새 매수에서 검사한다. 이미 남아 있는 주문·보유 관리의 재시작을 막지 않는다.
+    # 자격 확인은 새 매수에서 검사한다. 이미 남아 있는 주문·보유 관리의 재시작을 막지 않는다.
     from ..session_runtime import run_session
     return await run_session(config, no_dashboard=no_dashboard, port=port, max_cycles=max_cycles,
                              desktop_notifications=False, live_context=activation)

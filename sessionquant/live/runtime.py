@@ -49,12 +49,14 @@ def load_live_config(path):
     return data
 
 def entry_blockers(config,now):
+    now=utc(now)
     issues=[]
     if config['minimum_amount'] is None: issues.append('계좌 최소 주문 금액 미확인')
     elif config['buy_amount']<config['minimum_amount']: issues.append('최소 주문 금액 미달')
     try:
         checked=utc(config['eligibility_checked_at'])
-        if not checked<=now<=checked+timedelta(minutes=30): issues.append('계좌별 종목 자격 확인이 30분 이내가 아님')
+        # 확인 근거는 시간 경과만으로 만료하지 않으며 실제 확인 시각을 유지한다.
+        if checked>now: issues.append('계좌별 종목 자격 확인 시각이 미래임')
     except (ValueError,TypeError,AttributeError): issues.append('계좌별 소수점 지원·거래정지·기업행동 확인 시각 필요')
     if not isinstance(config['eligibility_evidence'],str) or len(config['eligibility_evidence'].strip())<10:
         issues.append('계좌 자격 확인 근거 필요')
@@ -116,7 +118,8 @@ async def live_local(config_path,*,execute=False,confirm_account_seq=None,acknow
             if repo.load_state() is not None or saved not in (None,'fractional_live_test'):
                 raise ValueError('모의/기존 전략 DB를 소수점 실거래 테스트에 재사용할 수 없습니다.')
             repo.set_control('runtime_kind','fractional_live_test')
-            broker=FractionalLiveBroker(market,repo,armed=execute and acknowledge)
+            broker=FractionalLiveBroker(market,repo,armed=execute and acknowledge,
+                eligibility_checked_at=config.get('eligibility_checked_at'))
             broker.min_entry_to_exit_minutes=config['min_entry_to_exit_minutes']
             def persist_residual():
                 if broker.failed: return
@@ -143,7 +146,7 @@ async def live_local(config_path,*,execute=False,confirm_account_seq=None,acknow
                     for x in commissions if x.get('marketCountry')=='US'],'actual_order_permissions_verified':False}
             repo.set_control('live_preflight',report)
             if not execute and not dashboard: return report
-            # 복구 중 매도에는 신규 매수의 자격 만료를 적용하지 않는다.
+            # 복구 중 매도에는 신규 매수의 자격 확인 조건을 적용하지 않는다.
             if not dashboard and not broker.orders and blockers: raise CapabilityUnavailable(' / '.join(blockers))
             fingerprint={k:str(config[k]) for k in ('symbol','buy_amount','max_buy_amount','strategy_cash','stop_pct','target_pct','daily_loss_pct')}
             previous=repo.get_control('live_test_settings')
