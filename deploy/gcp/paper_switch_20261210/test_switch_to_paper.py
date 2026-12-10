@@ -1,11 +1,15 @@
-"""일회성 전환의 실패 경계를 검사합니다. Docker·systemd·외부 API는 호출하지 않습니다."""
+"""전환 실패 경계를 검사합니다. Docker 데몬·systemd·외부 API는 호출하지 않습니다."""
 import importlib.util
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
+import os
 from pathlib import Path
 import stat
 import subprocess
 import tempfile
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -87,6 +91,9 @@ class FakeCD:
 
 class SwitchTests(unittest.TestCase):
     def setUp(self):
+        quiet = patch('builtins.print')
+        quiet.start()
+        self.addCleanup(quiet.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.cd = FakeCD(Path(self.temp.name))
@@ -117,11 +124,70 @@ class SwitchTests(unittest.TestCase):
             raise ValueError('POSITIONS')
         return {'status': 'READY', 'run_id': 'd' * 32}
 
-    def execute(self):
+    def execute(self, *, check_only=False):
         with patch.object(switch, 'locked'), patch.object(switch, 'prerequisites', return_value=(self.action, IMAGE, HEAD)), \
                 patch.object(switch, 'service', side_effect=self.service), patch.object(switch, 'run', side_effect=self.command), \
                 patch.object(switch, 'shutdown_probe', side_effect=self.probe), patch('builtins.print'):
-            switch.transition(self.cd)
+            switch.transition(self.cd, check_only=check_only)
+
+    def test_check_only_checks_runtime_without_timer_gate_stop_or_start(self):
+        self.execute(check_only=True)
+        self.assertEqual(self.commands, [])
+        self.assertFalse(self.cd.GATE.exists())
+        self.assertEqual([event[0] for event in self.cd.events if isinstance(event, tuple)], ['probe'])
+        self.assertEqual(self.cd.guard_calls, 1)
+
+    def test_main_passes_check_only_flag_after_host_and_source_checks(self):
+        with patch.object(switch.os, 'geteuid', return_value=0), \
+                patch.object(switch.os, 'uname', return_value=SimpleNamespace(nodename='sessionquant-paper')), \
+                patch.object(switch.os, 'umask'), patch.object(switch.sys, 'argv', ['switch_to_paper.py', '--check-only']), \
+                patch.object(switch, 'load_cd', return_value=self.cd), patch.object(switch, 'transition') as transition, \
+                patch('builtins.print'):
+            switch.main()
+        transition.assert_called_once_with(self.cd, check_only=True)
+
+    def test_failure_reports_only_fixed_phase_code_and_returncode(self):
+        secret = 'SECRET_SENTINEL'
+        failure = subprocess.CalledProcessError(1, ['docker', secret], output=secret,
+                                                stderr='SQ_CHECK_FAILED=' + secret)
+        with patch.object(switch, 'PHASE', 'PAPER_OFFLINE_CONFIG'):
+            report = switch.describe_failure(failure)
+        self.assertEqual(report, '전환 중단: 단계=PAPER_OFFLINE_CONFIG 검사=COMMAND_FAILED 종료코드=1')
+        self.assertNotIn(secret, report)
+        failure.stderr = 'SQ_CHECK_FAILED=PAPER_ADMIN_HASH_INVALID\n'
+        with patch.object(switch, 'PHASE', 'PAPER_OFFLINE_CONFIG'):
+            report = switch.describe_failure(failure)
+        self.assertIn('검사=PAPER_ADMIN_HASH_INVALID 종료코드=1', report)
+        self.assertNotIn(secret, report)
+
+    def test_untrusted_exception_messages_and_timeout_payloads_are_not_reported(self):
+        secret = 'SECRET_SENTINEL'
+        for failure in (ValueError(secret), switch.TransitionError(secret),
+                        subprocess.TimeoutExpired(['docker', secret], 30, output=secret, stderr=secret)):
+            with self.subTest(kind=type(failure).__name__), patch.object(switch, 'PHASE', 'PAPER_OFFLINE_CONFIG'):
+                report = switch.describe_failure(failure)
+            self.assertNotIn(secret, report)
+            self.assertIn('단계=PAPER_OFFLINE_CONFIG', report)
+        self.assertIn('검사=COMMAND_TIMEOUT', report)
+
+    def test_service_not_found_exit_one_is_still_rejected(self):
+        output = 'LoadState=not-found\nActiveState=inactive\nSubState=dead\n'
+        failure = subprocess.CalledProcessError(1, ['systemctl'], output=output)
+        with patch.object(switch.subprocess, 'run', side_effect=failure) as process:
+            with self.assertRaises(subprocess.CalledProcessError):
+                switch.service('sessionquant-market-close.service')
+        self.assertIs(process.call_args.kwargs['check'], True)
+
+    def test_service_failure_keeps_exact_phase_and_makes_no_mutations(self):
+        failure = subprocess.CalledProcessError(1, ['systemctl'], output='LoadState=not-found\n')
+        with patch.object(switch.Path, 'exists', return_value=False), patch.object(switch.Path, 'is_symlink', return_value=False), \
+                patch.object(switch, 'service', side_effect=failure), patch.object(switch, 'run') as command, patch('builtins.print'):
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                switch.prerequisites(self.cd)
+        self.assertEqual(switch.describe_failure(caught.exception),
+                         '전환 중단: 단계=PAPER_SERVICE_MARKET_CLOSE 검사=COMMAND_FAILED 종료코드=1')
+        command.assert_not_called()
+        self.assertEqual(self.cd.events, [])
 
     def starts(self):
         return [args for args, _ in self.commands if args[:1] == ['systemctl']
@@ -345,6 +411,90 @@ class SwitchTests(unittest.TestCase):
                     with self.assertRaisesRegex(switch.TransitionError, 'PAPER_DATABASE_WOULD_CHANGE|PAPER_CONFIGURATION_CHANGED'):
                         switch.paper_database(self.cd, IMAGE)
                     offline.assert_not_called()
+
+    def test_compose_rendered_environment_is_decoded_exactly_once(self):
+        original = {'ONE': '$', 'TWO': '$$', 'WORD': '$TOKEN', 'BRACED': '${TOKEN}',
+                    'MIXED': 'x$$y$z', 'HASH': 'scrypt$' + '1' * 32 + '$' + '2' * 128}
+        rendered = {key: value.replace('$', '$$') for key, value in original.items()}
+        rendered['UNSET'] = None
+        self.assertEqual(switch.compose_environment(rendered), original)
+        self.assertIsNone(rendered['UNSET'])
+        self.assertEqual(rendered['TWO'], '$$$$')
+
+    def test_malformed_compose_environment_is_rejected_without_echoing_values(self):
+        secret = 'SECRET_SENTINEL'
+        for value in ('not-a-mapping', {'KEY': 123}, {1: 'value'}, {'KEY': '$' + secret},
+                      {'KEY': '$$$'}, {'KEY': 'prefix$$valid$' + secret}):
+            with self.subTest(kind=type(value).__name__):
+                with self.assertRaisesRegex(switch.TransitionError, '^PAPER_COMPOSE_ENVIRONMENT_ENCODING$') as caught:
+                    switch.compose_environment(value)
+                self.assertNotIn(secret, str(caught.exception))
+
+    def test_real_compose_config_preserves_quoted_literal_dollars_without_daemon(self):
+        directory = Path(self.temp.name)
+        original = {'ONE': '$', 'TWO': '$$', 'WORD': '$TOKEN', 'BRACED': '${TOKEN}',
+                    'MIXED': 'x$$y$z', 'HASH': 'scrypt$' + '1' * 32 + '$' + '2' * 128}
+        (directory / 'values.env').write_text(''.join(key + "='" + value + "'\n" for key, value in original.items()))
+        compose = directory / 'compose.yaml'
+        compose.write_text('services:\n  app:\n    image: scratch\n    env_file: ./values.env\n')
+        try:
+            result = subprocess.run(['docker', 'compose', '-f', str(compose), 'config', '--format', 'json'],
+                                    check=True, text=True, capture_output=True, timeout=15)
+        except FileNotFoundError:
+            self.skipTest('로컬 Docker CLI가 없습니다.')
+        rendered = json.loads(result.stdout)['services']['app']['environment']
+        self.assertEqual(switch.compose_environment(rendered), original)
+
+
+class EmbeddedConfigTests(unittest.TestCase):
+    def probe(self, overrides=None):
+        environment = {'SQ_DASHBOARD_ACCESS': 'shared',
+                       'SQ_DASHBOARD_ADMIN_HASH': 'scrypt$' + '1' * 32 + '$' + '2' * 128,
+                       'SQ_MYSQL_PORT': '3306', 'SQ_MYSQL_PASSWORD': 'SECRET_SENTINEL'}
+        environment.update(overrides or {})
+        config_module = ModuleType('sessionquant.session_config')
+        config_module.load_session_config = lambda path: SimpleNamespace(
+            environment=os.environ.get('SQ_ENVIRONMENT', 'PAPER_LOCAL'), database_backend='mysql',
+            source='toss', db_path='paper.db')
+        database_module = ModuleType('sessionquant.database.config')
+        database_module.MySQLConfig = SimpleNamespace(from_env=lambda: SimpleNamespace(
+            environment=None, host='127.0.0.1', port=int(os.environ['SQ_MYSQL_PORT']),
+            database='sessionquant', namespace='original'))
+        database_module.namespace_for = lambda *args: 'paper_local_original'
+        access_module = ModuleType('sessionquant.dashboard.access')
+        access_module.shared_dashboard = lambda: os.environ.get('SQ_DASHBOARD_ACCESS') == 'shared'
+        access_module.protected = lambda: True
+        access_module.credential = lambda: os.environ.get('SQ_DASHBOARD_ADMIN_HASH', '')
+        dashboard_module = ModuleType('sessionquant.dashboard')
+        dashboard_module.access = access_module
+        modules = {'sessionquant.session_config': config_module, 'sessionquant.database.config': database_module,
+                   'sessionquant.dashboard': dashboard_module, 'sessionquant.dashboard.access': access_module}
+        stdout, stderr = io.StringIO(), io.StringIO()
+        code = 0
+        with patch.dict(sys.modules, modules), patch.dict(os.environ, {}, clear=True), \
+                patch.object(sys, 'stdin', io.StringIO(json.dumps({'environment': environment, 'database': 'sessionquant'}))), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                exec(compile(switch.PAPER_CONFIG, '<paper-offline-probe>', 'exec', optimize=2), {'__name__': '__main__'})
+            except SystemExit as error:
+                code = error.code
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_valid_shared_mysql_configuration_passes_with_optimization_enabled(self):
+        self.assertEqual(self.probe(), (0, 'PAPER_CONFIG_OK\n', ''))
+
+    def test_invalid_mode_hash_port_and_environment_return_safe_precise_codes(self):
+        for overrides, expected in (
+            ({'SQ_DASHBOARD_ACCESS': 'admin'}, 'PAPER_ACCESS_NOT_SHARED'),
+            ({'SQ_DASHBOARD_ADMIN_HASH': 'SECRET_SENTINEL'}, 'PAPER_ADMIN_HASH_INVALID'),
+            ({'SQ_MYSQL_PORT': '13306'}, 'PAPER_DB_PORT_MISMATCH'),
+            ({'SQ_ENVIRONMENT': 'LIVE_LOCAL'}, 'PAPER_ENVIRONMENT_MISMATCH'),
+            ({'SQ_DASHBOARD_READ_ONLY': '1'}, 'PAPER_READ_ONLY'),
+        ):
+            with self.subTest(expected=expected):
+                code, stdout, stderr = self.probe(overrides)
+                self.assertEqual((code, stdout, stderr), (1, '', 'SQ_CHECK_FAILED=' + expected + '\n'))
+                self.assertNotIn('SECRET_SENTINEL', stdout + stderr)
 
 
 if __name__ == '__main__':
