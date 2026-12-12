@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""2026-12-10: 빈 실계좌 1의 정상 종료 후 기존 모의 운영 서비스로 전환합니다."""
+"""실계좌 1의 정상 종료를 확인한 뒤 거래소 일정에 따라 모의 화면을 연다."""
 import argparse
 import fcntl
 import hashlib
@@ -11,7 +11,6 @@ import re
 import stat
 import subprocess
 import sys
-import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -29,6 +28,12 @@ HASHES = {
 }
 NORMAL = ['sh', '-c', 'exec python -m sessionquant run --config '
           '"${SQ_SESSION_CONFIG:-config/sessionquant.realtime-paper.example.yaml}" --no-desktop-notifications']
+INSPECTION = ['python', '-m', 'sessionquant.inspection_dashboard']
+AUTO_TIMER = 'sessionquant-auto-operating.timer'
+INSPECTION_FILES = {
+    'compose.yaml': '2b713431b7e9060b22d08c9fcfda7d9d1364603a326c3f8d2abe8bad41dd1d28',
+    'compose.inspection.yaml': 'd10cf9ba493360f89e111ff2fda4501bd6809f3dbcbd40b9df9c977d4438ae37',
+}
 PHASE = 'ENTRY'
 KNOWN_CODES = set('''ACCOUNT_MATCH ARGUMENT AUTO_CAPITAL_ACCOUNT AUTO_CAPITAL_READER_UNSUPPORTED
 AUTO_CAPITAL_REVISION AUTO_CAPITAL_SCHEMA BASELINE_HOLDINGS CALENDAR_UNCONFIRMED CAPITAL_EQUITY
@@ -48,6 +53,11 @@ KNOWN_CODES.update('''PAPER_ACCESS_NOT_SHARED PAPER_ACCESS_UNPROTECTED PAPER_ADM
 PAPER_ENVIRONMENT_MISMATCH PAPER_BACKEND_MISMATCH PAPER_SOURCE_MISMATCH PAPER_DB_ENVIRONMENT_MISMATCH
 PAPER_DB_HOST_MISMATCH PAPER_DB_PORT_MISMATCH PAPER_DB_NAME_MISMATCH PAPER_DB_LIVE_NAME
 PAPER_NAMESPACE_MISMATCH PAPER_COMPOSE_ENVIRONMENT_ENCODING'''.split())
+KNOWN_CODES.update('''RECONCILIATION_FORMAT RECONCILIATION_HALTED RECONCILIATION_TIMEOUT
+CONDITIONAL_CHECK_FORMAT CONDITIONAL_CHECK_TIMEOUT EXTERNAL_CONDITIONAL_ORDER
+HOLDINGS_MISMATCH EXTERNAL_OPEN_ORDER ENTRY_BLOCKED PAPER_INSPECTION_CONFIG PAPER_STORAGE
+PAPER_INSPECTION_UNCONFIRMED PAPER_TIMER_NOT_CONFIGURED PAPER_TIMER_NOT_RUNNING
+PAPER_DATABASE_CHANGED LIVE_STOP_UNCONFIRMED PAPER_HEALTH_UNCONFIRMED'''.split())
 PAPER_CONFIG = '''
 import json, os, re, sys
 from sessionquant.session_config import load_session_config
@@ -236,6 +246,32 @@ def paper_database(cd, image):
     need(result == 'PAPER_CONFIG_OK', 'PAPER_CONFIGURATION_UNCONFIRMED')
 
 
+def check_inspection_plan():
+    # 대상 VM의 기존 모의 전용 Compose 정의를 확인한다. 로컬 수정본으로 바뀐 경우 실행하지 않는다.
+    for name, digest in INSPECTION_FILES.items():
+        path = PAPER_ROOT / 'deploy/gcp' / name
+        secure(path)
+        need(hashlib.sha256(path.read_bytes()).hexdigest() == digest, 'PAPER_INSPECTION_CONFIG')
+    for path in ('/var/lib/sessionquant/mysql', '/var/lib/sessionquant/backups'):
+        info = os.statvfs(path)
+        need(info.f_bavail * info.f_frsize >= 2048 * 1024 ** 2
+             and (not info.f_files or info.f_favail / info.f_files >= 0.05), 'PAPER_STORAGE')
+    enabled = ETC / 'auto-operating-enabled'
+    need(enabled.is_file() and not enabled.is_symlink()
+         and run(['systemctl', 'is-enabled', AUTO_TIMER]) == 'enabled', 'PAPER_TIMER_NOT_CONFIGURED')
+    need(service('sessionquant-storage-guard.timer').get('LoadState') == 'loaded',
+         'PAPER_TIMER_NOT_CONFIGURED')
+
+
+def check_route():
+    routes = json.loads(run(['tailscale', 'serve', 'status', '--json']))
+    address = 'sessionquant-paper.tailf05449.ts.net:8443'
+    handlers = (routes.get('Web', {}).get(address) or {}).get('Handlers')
+    need(routes.get('AllowFunnel', {}).get(address) is True
+         and handlers in ({'/': {'Proxy': 'http://127.0.0.1:8501'}},
+                          {'/': {'Proxy': 'http://127.0.0.1:8501/'}}), 'PAPER_ROUTE_MISMATCH')
+
+
 def prerequisites(cd):
     stage('MAINTENANCE_MARKERS', '기존 배포·점검 표시')
     for path in (STATE / 'attempt.json', Path('/var/lib/sessionquant/cd/attempt.json'), cd.GATE,
@@ -248,12 +284,7 @@ def prerequisites(cd):
         need(service('sessionquant-' + name + '.service').get('ActiveState') in {'inactive', 'failed'},
              'PAPER_MAINTENANCE_RUNNING')
     stage('PAPER_ROUTE', '기존 공개 주소의 모의 화면 연결')
-    routes = json.loads(run(['tailscale', 'serve', 'status', '--json']))
-    address = 'sessionquant-paper.tailf05449.ts.net:8443'
-    handlers = (routes.get('Web', {}).get(address) or {}).get('Handlers')
-    need(routes.get('AllowFunnel', {}).get(address) is True
-         and handlers in ({'/': {'Proxy': 'http://127.0.0.1:8501'}},
-                          {'/': {'Proxy': 'http://127.0.0.1:8501/'}}), 'PAPER_ROUTE_MISMATCH')
+    check_route()
     stage('PAPER_SERVICE', '모의 운영 서비스 시작 경로')
     action = paper_action(service('sessionquant.service'))
     stage('PAPER_HEAD', '기존 모의 배포 커밋')
@@ -268,7 +299,12 @@ def prerequisites(cd):
     stage('PAPER_CALENDAR', '모의 운영 시작 가능 시간')
     delay = run(cd.DOCKER + ['run', '--rm', '--network', 'none', '--read-only', '--entrypoint', 'python',
                             image, '-B', '-m', 'sessionquant.market_shutdown', '--startup'], timeout=60)
-    need(delay.isdigit() and int(delay) >= 900, 'PAPER_OPERATING_WINDOW_CLOSED')
+    if delay == '0':
+        stage('PAPER_INSPECTION_PLAN', '휴장·폐장 모의 조회 화면과 다음 거래일 자동 운영 대기 설정')
+        check_inspection_plan()
+        action = 'inspect-' + action
+    else:
+        need(delay.isdigit() and int(delay) >= 900, 'PAPER_OPERATING_WINDOW_CLOSED')
     return action, image, head
 
 
@@ -284,33 +320,75 @@ def checked_runtime(cd):
     return container, unit
 
 
-def shutdown_probe(cd, container, *, run_id=None, gate_owner=None, gate_created_at=None, timeout=45):
+def shutdown_probe(cd, container, *, run_id=None, gate_owner=None, gate_created_at=None, timeout=90):
     from shutdown_guard import probe_source
     source = (RELEASE / 'deploy/gcp/live_update_guard.py').read_text()
     probe = probe_source(source, account=1, run_id=run_id, gate_owner=gate_owner, gate_created_at=gate_created_at)
     value = json.loads(cd.run(cd.DOCKER + ['exec', '-i', container['Id'], 'python', '-'], input=probe, timeout=timeout))
-    need(value.get('status') == 'READY', 'SHUTDOWN_CHECK_FAILED')
+    need(value.get('status') == 'READY' and isinstance(value.get('run_id'), str)
+         and re.fullmatch('[0-9a-f]{32}', value['run_id']) and (run_id is None or value['run_id'] == run_id),
+         'SHUTDOWN_CHECK_FAILED')
+    if 'WAIT_RECONCILIATION' in value.get('waited', []):
+        print('대사 미완료 상태를 감지한 뒤 더 최근의 일치 결과를 확인했습니다.', flush=True)
+    if 'WAIT_CONDITIONAL_CHECK' in value.get('waited', []):
+        print('조건주문 조회가 갱신되어 대기 주문이 없음을 확인했습니다.', flush=True)
     return value
 
 
 def after_gate(cd, old, unit, run_id, owner, created):
     active, current = checked_runtime(cd)
     need(active['Id'] == old['Id'] and current.get('InvocationID') == unit.get('InvocationID'), 'LIVE_RUNTIME_CHANGED')
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        try:
-            stage('LIVE_POST_GATE_CHECK', '신규 매수 차단 이후의 새 대사 결과')
-            result = shutdown_probe(cd, old, run_id=run_id, gate_owner=owner, gate_created_at=created,
-                                    timeout=max(1, min(30, int(deadline - time.monotonic()))))
-            stage('LIVE_RUNTIME_RECHECK', '종료 직전 동일한 실계좌 실행 확인')
-            active, current = cd.owned_runtime()
-            need(active['Id'] == old['Id'] and current.get('InvocationID') == unit.get('InvocationID'), 'LIVE_RUNTIME_CHANGED')
-            return result
-        except subprocess.CalledProcessError as error:
-            if (error.stderr or '').strip() != 'SQ_CHECK_FAILED=WAIT_POST_GATE_RECONCILIATION':
-                raise
-            time.sleep(min(2, max(0, deadline - time.monotonic())))
-    raise TransitionError('POST_GATE_RECONCILIATION_TIMEOUT')
+    stage('LIVE_POST_GATE_CHECK', '차단 이후 갱신된 계좌 대사·조건주문·매매 응답 확인 (최대 60초)')
+    result = shutdown_probe(cd, old, run_id=run_id, gate_owner=owner, gate_created_at=created)
+    stage('LIVE_RUNTIME_RECHECK', '종료 직전 동일한 실계좌 실행 확인')
+    active, current = cd.owned_runtime()
+    need(active['Id'] == old['Id'] and current.get('InvocationID') == unit.get('InvocationID'), 'LIVE_RUNTIME_CHANGED')
+    return result
+
+
+def paper_app(cd, image, *, inspection):
+    paper = json.loads(run(cd.DOCKER + ['inspect', 'sessionquant-app-1']))[0]
+    need(paper['State']['Running'] is True and paper['State'].get('Health', {}).get('Status') == 'healthy'
+         and paper['Image'] == image and paper['Config']['Cmd'] == (INSPECTION if inspection else NORMAL),
+         'PAPER_INSPECTION_UNCONFIRMED' if inspection else 'PAPER_OPERATING_NOT_CONFIRMED')
+    applied = dict(item.split('=', 1) for item in paper['Config'].get('Env', []) if '=' in item)
+    read_only = applied.get('SQ_DASHBOARD_READ_ONLY', '').lower() in {'1', 'true', 'yes'}
+    need(read_only == inspection, 'PAPER_INSPECTION_UNCONFIRMED' if inspection else 'PAPER_READ_ONLY')
+    need(applied.get('SQ_DASHBOARD_ACCESS') == 'shared'
+         and re.fullmatch(r'scrypt[$][0-9a-f]{32}[$][0-9a-f]{128}', applied.get('SQ_DASHBOARD_ADMIN_HASH', '')),
+         'PAPER_AUTHENTICATION_UNCONFIRMED')
+
+
+def open_inspection(cd, image):
+    stage('PAPER_INSPECTION_START', '휴장·폐장용 모의 조회 화면만 시작')
+    # 기존 실계좌 제어기가 잠금을 모두 반납한 뒤 진입한다. DB는 교체하거나 시작하지 않는다.
+    with cd.live.lifecycle_locks():
+        cd.live.verify_idle(root=PAPER_ROOT)
+        need(not cd.REVIEW.exists() and not cd.REVIEW.is_symlink()
+             and not cd.GATE.exists() and not cd.GATE.is_symlink(), 'LIVE_STOP_UNCONFIRMED')
+        check_inspection_plan()
+        check_route()
+        paper_database(cd, image)
+        compose = cd.DOCKER + ['compose']
+        for name in INSPECTION_FILES:
+            compose.extend(['-f', str(PAPER_ROOT / 'deploy/gcp' / name)])
+        db_id = cd.DOCKER + ['inspect', 'sessionquant-db-1', '--format', '{{.Id}}']
+        before = run(db_id)
+        need(bool(before), 'PAPER_DATABASE_CHANGED')
+        run(['systemctl', 'start', 'sessionquant-storage-guard.timer'])
+        run(compose + ['up', '-d', '--no-deps', '--no-build', '--pull', 'never',
+                       '--wait', '--wait-timeout', '480', 'app'], timeout=510)
+        stage('PAPER_INSPECTION_VERIFY', '모의 DB 유지·조회 전용 실행·관리자 로그인·화면 응답')
+        need(run(db_id) == before, 'PAPER_DATABASE_CHANGED')
+        paper_app(cd, image, inspection=True)
+        check_route()
+        need(run(['curl', '--noproxy', '*', '-fsS', '--max-time', '8',
+                  'http://127.0.0.1:8501/_stcore/health']) == 'ok', 'PAPER_HEALTH_UNCONFIRMED')
+    print('모의 조회 화면 정상 응답 https://sessionquant-paper.tailf05449.ts.net:8443/', flush=True)
+    stage('PAPER_AUTO_OPERATING', '기존 개장일 운영 대기 타이머 가동')
+    run(['systemctl', 'start', AUTO_TIMER])
+    need(service(AUTO_TIMER).get('ActiveState') == 'active', 'PAPER_TIMER_NOT_RUNNING')
+    print('전환 완료. 실계좌 종료·모의 조회 화면·개장일 자동 전환 타이머를 확인했습니다. 매매 시작은 수동입니다.', flush=True)
 
 
 def transition(cd, *, check_only=False):
@@ -345,24 +423,21 @@ def transition(cd, *, check_only=False):
             raise
         # 검증된 도우미가 컨테이너·자신의 복구 표시·임시 서비스의 정상 종료를 모두 확인합니다.
         stage('PAPER_HANDOFF_RECHECK', '실계좌 종료 후 모의 서비스·이미지 재확인')
-        need(paper_action(service('sessionquant.service')) == action
+        need(paper_action(service('sessionquant.service')) == action.removeprefix('inspect-')
              and run(cd.DOCKER + ['image', 'inspect', 'sessionquant:local', '--format', '{{.Id}}']) == image
              and run(['git', '-C', PAPER_ROOT, 'rev-parse', 'HEAD']) == head, 'PAPER_CHANGED_DURING_STOP')
         stage('LIVE_GATE_CLEAR', '이 전환 작업의 신규 매수 차단 표시 해제')
         cd.clear_gate(owner)
+        if action.startswith('inspect-'):
+            print('실계좌가 정상 종료됐습니다. 실계좌 자동 배포는 해제 상태입니다.', flush=True)
+            open_inspection(cd, image)
+            return
         print('실계좌가 정상 종료됐습니다. 기존 모의 운영 서비스를 시작합니다. 준비는 최대 두 시간 걸릴 수 있습니다.', flush=True)
         started = datetime.now(timezone.utc).isoformat()
         stage('PAPER_START', '기존 모의 운영 서비스 시작')
         run(['systemctl', action, 'sessionquant.service'], timeout=7500)
         stage('PAPER_RUNTIME_VERIFY', '모의 운영 앱·화면·인증 확인')
-        paper = json.loads(run(cd.DOCKER + ['inspect', 'sessionquant-app-1']))[0]
-        need(paper['State']['Running'] is True and paper['State'].get('Health', {}).get('Status') == 'healthy'
-             and paper['Image'] == image and paper['Config']['Cmd'] == NORMAL, 'PAPER_OPERATING_NOT_CONFIRMED')
-        applied = dict(item.split('=', 1) for item in paper['Config'].get('Env', []) if '=' in item)
-        need(applied.get('SQ_DASHBOARD_READ_ONLY', '').lower() not in {'1', 'true', 'yes'}, 'PAPER_READ_ONLY')
-        need(applied.get('SQ_DASHBOARD_ACCESS') == 'shared'
-             and re.fullmatch(r'scrypt[$][0-9a-f]{32}[$][0-9a-f]{128}', applied.get('SQ_DASHBOARD_ADMIN_HASH', '')),
-             'PAPER_AUTHENTICATION_UNCONFIRMED')
+        paper_app(cd, image, inspection=False)
         stage('PAPER_HEARTBEAT_VERIFY', '모의 엔진의 최신 응답과 매매 시작 대기')
         result = cd.run(cd.DOCKER + ['exec', 'sessionquant-app-1', 'python', '-B', '-c', PAPER_STATE, started], timeout=45)
         need(result == 'PAPER_WAITING_FRESH', 'PAPER_ENGINE_WAITING_UNCONFIRMED')

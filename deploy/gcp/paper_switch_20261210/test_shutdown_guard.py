@@ -1,4 +1,5 @@
 import copy
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
@@ -35,6 +36,7 @@ def state():
                    'orders_type': 'OBJECT', 'orders_count': 2, 'statuses': ['filled', 'rejected'],
                    'cancel_requests_type': 'ARRAY', 'cancel_requests_count': 0},
         NAMES[2]: {'account_seq': 1, 'orders_type': 'OBJECT', 'orders_count': 2,
+                   'conditional_status': 'CLEAR', 'conditional_at': NOW.isoformat(), 'entry_blockers': [],
                    'statuses': ['FILLED', 'REJECTED'], 'halt_reasons': [],
                    'baseline_type': 'OBJECT', 'baseline_count': 0},
         NAMES[3]: {'mode': 'live', 'reconciled': True, 'halt_reasons': [], 'entry_blockers': [],
@@ -70,12 +72,19 @@ def test_initial_probe_derives_valid_engine_run_id(state, guard):
     (0, 'pending_capital_commands', 1, 'PENDING_CAPITAL_ADJUSTMENT'),
     (0, 'pending_capital_commands', False, 'PENDING_CAPITAL_ADJUSTMENT'),
     (1, 'account_seq', 2, 'ACCOUNT_MATCH'), (2, 'account_seq', 2, 'ACCOUNT_MATCH'),
-    (1, 'mode', 'paper', 'ACCOUNT_MATCH'), (3, 'mode', 'paper', 'RECONCILIATION'),
-    (3, 'reconciled', False, 'RECONCILIATION'), (3, 'reconciled', 1, 'RECONCILIATION'),
-    (3, 'halt_reasons', ['unknown_order'], 'RECONCILIATION'),
-    (2, 'halt_reasons', ['holdings_mismatch'], 'RECONCILIATION'),
-    (3, 'entry_blockers', ['conditional_orders_unverified'], 'RECONCILIATION'),
-    (2, 'entry_blockers', ['unknown'], 'RECONCILIATION'),
+    (1, 'mode', 'paper', 'ACCOUNT_MATCH'), (3, 'mode', 'paper', 'RECONCILIATION_FORMAT'),
+    (3, 'reconciled', False, 'WAIT_RECONCILIATION'), (3, 'reconciled', 1, 'RECONCILIATION_FORMAT'),
+    (3, 'halt_reasons', ['unknown_order'], 'RECONCILIATION_HALTED'),
+    (2, 'halt_reasons', ['holdings_mismatch'], 'HOLDINGS_MISMATCH'),
+    (3, 'halt_reasons', ['external_open_order'], 'EXTERNAL_OPEN_ORDER'),
+    (3, 'entry_blockers', ['conditional_orders_unverified'], 'WAIT_CONDITIONAL_CHECK'),
+    (2, 'entry_blockers', ['unknown'], 'ENTRY_BLOCKED'),
+    (2, 'entry_blockers', ['external_conditional_order'], 'EXTERNAL_CONDITIONAL_ORDER'),
+    (2, 'conditional_status', 'PRESENT', 'EXTERNAL_CONDITIONAL_ORDER'),
+    (2, 'conditional_status', 'UNVERIFIED', 'WAIT_CONDITIONAL_CHECK'),
+    (2, 'conditional_status', None, 'CONDITIONAL_CHECK_FORMAT'),
+    (2, 'conditional_at', (NOW - timedelta(seconds=30)).isoformat(), 'WAIT_CONDITIONAL_CHECK'),
+    (2, 'conditional_at', (NOW + timedelta(seconds=1)).isoformat(), 'FRESHNESS'),
     (1, 'positions_count', 1, 'POSITIONS'), (3, 'positions_count', 1, 'POSITIONS'),
     (3, 'positions_type', 'ARRAY', 'POSITIONS'), (1, 'positions_count', False, 'POSITIONS'),
     (2, 'baseline_count', 1, 'BASELINE_HOLDINGS'), (2, 'baseline_type', None, 'BASELINE_HOLDINGS'),
@@ -130,6 +139,69 @@ def test_post_barrier_snapshot_and_gate_time(state, guard):
     for delta in (-301, 1):
         with pytest.raises(sg.ShutdownNotReady, match='^GATE_TIME$'):
             check(state, guard, gate_created_at=(NOW + timedelta(seconds=delta)).isoformat())
+
+
+def poll(guard, frames, *, gated=True, clock=None):
+    guard.off_hours = Mock()
+    repo = SimpleNamespace(_execute=Mock(), transaction=nullcontext)
+    options = dict(account=1, run_id=RUN if gated else None, gate_owner=OWNER if gated else None,
+                   gate_created_at=(NOW - timedelta(seconds=2)).isoformat() if gated else None)
+    timer = SimpleNamespace(monotonic=Mock(side_effect=clock, return_value=0), sleep=Mock())
+    class Clock(datetime):
+        @classmethod
+        def now(cls, zone):
+            return cls.fromisoformat(NOW.isoformat())
+    with patch.object(sg, 'datetime', Clock), \
+            patch.object(sg, 'verify_gate'), patch.object(sg, 'read_shutdown_state', side_effect=frames), \
+            patch.object(sg, 'time', timer):
+        return sg.wait_for_snapshot(repo, guard, options)
+
+
+def test_false_without_halts_needs_new_completed_reconciliation(state, guard):
+    mid = copy.deepcopy(state)
+    mid[NAMES[3]].update(observed_at=(NOW - timedelta(seconds=1)).isoformat(), reconciled=False)
+    unchanged = copy.deepcopy(mid)
+    unchanged[NAMES[3]]['reconciled'] = True
+    result = poll(guard, [mid, unchanged, state])
+    assert result['waited'] == ['WAIT_RECONCILIATION']
+    assert result['reconciled_at'] == NOW.isoformat()
+
+
+def test_barrier_waits_for_conditionals_and_heartbeat(state, guard):
+    earlier = (NOW - timedelta(seconds=3)).isoformat()
+    first, second = copy.deepcopy(state), copy.deepcopy(state)
+    first[NAMES[2]]['conditional_at'] = earlier
+    second[NAMES[0]]['heartbeat'] = earlier
+    result = poll(guard, [first, second, state])
+    assert result['waited'] == ['WAIT_CONDITIONAL_CHECK', 'WAIT_POST_GATE_RECONCILIATION']
+
+
+@pytest.mark.parametrize(('row', 'field', 'value', 'code'), [
+    (2, 'halt_reasons', ['holdings_mismatch'], 'HOLDINGS_MISMATCH'),
+    (3, 'halt_reasons', ['external_open_order'], 'EXTERNAL_OPEN_ORDER'),
+    (2, 'conditional_status', 'PRESENT', 'EXTERNAL_CONDITIONAL_ORDER'),
+    (1, 'positions_count', 1, 'POSITIONS'), (2, 'statuses', ['FILLED', 'PENDING'], 'ORDERS'),
+    (0, 'pending_capital_commands', 1, 'PENDING_CAPITAL_ADJUSTMENT'),
+    (0, 'run_id', 'e' * 32, 'RUN_ID_MISMATCH'),
+    (3, 'observed_at', (NOW - timedelta(seconds=95)).isoformat(), 'FRESHNESS'),
+])
+def test_intermediate_false_never_masks_new_hazards(state, guard, row, field, value, code):
+    mid = copy.deepcopy(state)
+    mid[NAMES[3]]['reconciled'] = False
+    unsafe = copy.deepcopy(mid)
+    unsafe[NAMES[row]][field] = value
+    with pytest.raises(sg.ShutdownNotReady, match='^' + code + '$'):
+        poll(guard, [mid, unsafe, state], gated=False)
+
+
+@pytest.mark.parametrize(('field', 'value', 'code'), [
+    ('reconciled', False, 'RECONCILIATION_TIMEOUT'),
+    ('entry_blockers', ['conditional_orders_unverified'], 'CONDITIONAL_CHECK_TIMEOUT'),
+])
+def test_timeout_does_not_return_ready(state, guard, field, value, code):
+    state[NAMES[3]][field] = value
+    with pytest.raises(sg.ShutdownNotReady, match='^' + code + '$'):
+        poll(guard, [state], clock=[0, 0, 1, 61])
 
 
 def test_bounded_sql_only_adds_count_metadata(state, guard):
@@ -209,6 +281,7 @@ def test_probe_source_does_not_run_guard_main_or_embed_credentials():
 def test_probe_uses_readonly_repository_and_closes_on_read_failure(capsys):
     guard_source = 'class NotReady(ValueError): pass\ndef off_hours(now): pass\n'
     repo = Mock()
+    repo.transaction.return_value = nullcontext()
     repository = Mock(return_value=repo)
     config = SimpleNamespace(db_path='fixed-live-db')
     modules = {
@@ -218,7 +291,7 @@ def test_probe_uses_readonly_repository_and_closes_on_read_failure(capsys):
     with patch.dict(sys_modules(), modules), patch.object(sg, 'GUARD_SHA256', hashlib.sha256(guard_source.encode()).hexdigest()), \
          patch.object(sg, 'verify_gate'), patch.object(sg, 'read_shutdown_state', side_effect=RuntimeError('private content')):
         with pytest.raises(SystemExit):
-            sg.probe_main(guard_source, {'gate_owner': None, 'gate_created_at': None})
+            sg.probe_main(guard_source, {'gate_owner': None, 'gate_created_at': None, 'run_id': None})
     repository.assert_called_once_with('fixed-live-db', backend='mysql', initialize=False, dashboard=True)
     repo.close.assert_called_once_with()
     assert capsys.readouterr().err == 'SQ_CHECK_FAILED=CHECK_ERROR\n'

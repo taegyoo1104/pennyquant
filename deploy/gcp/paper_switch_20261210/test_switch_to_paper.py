@@ -1,6 +1,6 @@
 """전환 실패 경계를 검사합니다. Docker 데몬·systemd·외부 API는 호출하지 않습니다."""
 import importlib.util
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -35,6 +35,8 @@ class FakeCD:
 
     def __init__(self, directory):
         self.GATE = directory / 'gate.json'
+        self.REVIEW = directory / 'review'
+        self.live = SimpleNamespace(lifecycle_locks=nullcontext, verify_idle=lambda **kwargs: self.events.append('idle'))
         self.events = []
         self.revision = switch.REVISION
         self.account = 1
@@ -102,9 +104,17 @@ class SwitchTests(unittest.TestCase):
         self.paper_image = IMAGE
         self.paper_command = list(switch.NORMAL)
         self.paper_env = ['SQ_DASHBOARD_ACCESS=shared', 'SQ_DASHBOARD_ADMIN_HASH=scrypt$' + '1' * 32 + '$' + '2' * 128]
+        self.inspection = False
+        self.health = 'ok'
 
     def command(self, args, *, timeout=30):
         self.commands.append((args, timeout))
+        if args[0] == 'curl':
+            return self.health
+        if 'sessionquant-db-1' in args:
+            return 'existing-db-id'
+        if 'up' in args:
+            self.cd.events.append('inspection')
         if args[:2] == ['git', '-C']:
             return HEAD
         if 'image' in args and 'inspect' in args:
@@ -115,6 +125,8 @@ class SwitchTests(unittest.TestCase):
         return ''
 
     def service(self, name):
+        if name == switch.AUTO_TIMER:
+            return {'ActiveState': 'active'}
         return paper_service(self.action) if name == 'sessionquant.service' else {'ActiveState': 'inactive'}
 
     def probe(self, cd, container, **kwargs):
@@ -125,7 +137,9 @@ class SwitchTests(unittest.TestCase):
         return {'status': 'READY', 'run_id': 'd' * 32}
 
     def execute(self, *, check_only=False):
-        with patch.object(switch, 'locked'), patch.object(switch, 'prerequisites', return_value=(self.action, IMAGE, HEAD)), \
+        target = 'inspect-' + self.action if self.inspection else self.action
+        with patch.object(switch, 'locked'), patch.object(switch, 'prerequisites', return_value=(target, IMAGE, HEAD)), \
+                patch.object(switch, 'check_route'), patch.object(switch, 'check_inspection_plan'), patch.object(switch, 'paper_database'), \
                 patch.object(switch, 'service', side_effect=self.service), patch.object(switch, 'run', side_effect=self.command), \
                 patch.object(switch, 'shutdown_probe', side_effect=self.probe), patch('builtins.print'):
             switch.transition(self.cd, check_only=check_only)
@@ -214,6 +228,81 @@ class SwitchTests(unittest.TestCase):
         self.execute()
         self.assertEqual(self.starts(), [['systemctl', 'start', 'sessionquant.service']])
 
+    def test_closed_calendar_selects_inspection_only_with_preflight(self):
+        def command(args, **kwargs):
+            if args[0] == 'git':
+                return HEAD
+            if 'image' in args:
+                return IMAGE
+            if args[-1] == '--startup':
+                return '0'
+            self.fail('예상하지 않은 요청')
+        with patch.object(switch.Path, 'exists', return_value=False), patch.object(switch.Path, 'is_symlink', return_value=False), \
+                patch.object(switch, 'service', side_effect=self.service), patch.object(switch, 'run', side_effect=command), \
+                patch.object(switch, 'paper_database'), patch.object(switch, 'check_route'), \
+                patch.object(switch, 'check_inspection_plan') as plan:
+            self.assertEqual(switch.prerequisites(self.cd), ('inspect-reload', IMAGE, HEAD))
+            plan.assert_called_once()
+            plan.side_effect = switch.TransitionError('PAPER_INSPECTION_CONFIG')
+            with self.assertRaisesRegex(switch.TransitionError, 'PAPER_INSPECTION_CONFIG'):
+                switch.prerequisites(self.cd)
+        self.assertEqual(self.cd.events, [])
+
+    def prepare_weekend(self):
+        self.inspection = True
+        self.action = 'start'
+        self.paper_command = list(switch.INSPECTION)
+        self.paper_env.append('SQ_DASHBOARD_READ_ONLY=1')
+
+    def test_weekend_starts_only_paper_view_after_live_exit_then_existing_timer(self):
+        self.prepare_weekend()
+        self.execute()
+        events = self.cd.events
+        self.assertLess(events.index(('stop', OLD_ID)), events.index('idle'))
+        self.assertLess(events.index('idle'), events.index('inspection'))
+        self.assertFalse(self.cd.GATE.exists())
+        apps = [args for args, _ in self.commands if 'up' in args]
+        self.assertEqual(len(apps), 1)
+        self.assertIn('--no-deps', apps[0])
+        self.assertIn('--no-build', apps[0])
+        self.assertEqual(apps[0][-1], 'app')
+        self.assertEqual(self.starts(), [['systemctl', 'start', 'sessionquant-storage-guard.timer'],
+                                         ['systemctl', 'start', switch.AUTO_TIMER]])
+
+    def test_weekend_failed_shutdown_does_not_touch_paper(self):
+        self.prepare_weekend()
+        self.cd.stop_error = True
+        with self.assertRaisesRegex(ValueError, 'RUNTIME_STOP_NOT_CONFIRMED'):
+            self.execute()
+        self.assertTrue(self.cd.GATE.exists())
+        self.assertNotIn('inspection', self.cd.events)
+        self.assertEqual(self.starts(), [])
+
+    def test_weekend_new_recovery_marker_blocks_start(self):
+        self.prepare_weekend()
+        self.cd.REVIEW.touch()
+        with self.assertRaisesRegex(ValueError, 'LIVE_STOP_UNCONFIRMED'):
+            self.execute()
+        self.assertTrue(self.cd.REVIEW.exists())
+        self.assertNotIn('inspection', self.cd.events)
+        self.assertEqual(self.starts(), [])
+
+    def test_weekend_does_not_resume_timer_if_response_missing(self):
+        self.prepare_weekend()
+        self.health = 'not ready'
+        with self.assertRaisesRegex(ValueError, 'PAPER_HEALTH_UNCONFIRMED'):
+            self.execute()
+        self.assertNotIn(['systemctl', 'start', switch.AUTO_TIMER], self.starts())
+
+    def test_weekend_requires_the_inspection_process_and_readonly_access(self):
+        for command, readonly in ((switch.NORMAL, True), (switch.INSPECTION, False)):
+            with self.subTest(command=command, readonly=readonly):
+                self.paper_command = list(command)
+                self.paper_env.append('SQ_DASHBOARD_READ_ONLY=' + str(int(readonly)))
+                with patch.object(switch, 'run', side_effect=self.command):
+                    with self.assertRaisesRegex(ValueError, 'PAPER_INSPECTION_UNCONFIRMED'):
+                        switch.paper_app(self.cd, IMAGE, inspection=True)
+
     def test_busy_real_lock_causes_no_checks_or_mutations_and_closes_fd(self):
         with patch.object(switch.os, 'open', return_value=53), \
                 patch.object(switch.os, 'fstat', return_value=SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0)), \
@@ -271,32 +360,30 @@ class SwitchTests(unittest.TestCase):
                 self.assertTrue(any(isinstance(event, tuple) and event[0] == 'clear' for event in self.cd.events))
                 self.assertEqual(self.starts(), [])
 
-    def test_after_gate_retries_only_wait_for_new_reconciliation(self):
+    def test_after_gate_rechecks_ownership_after_the_bounded_probe(self):
         old, unit = self.cd.owned_runtime()
-        wait = subprocess.CalledProcessError(1, ['docker'], stderr='SQ_CHECK_FAILED=WAIT_POST_GATE_RECONCILIATION\n')
-        with patch.object(switch, 'shutdown_probe', side_effect=[wait, {'status': 'READY'}]) as probe, \
-                patch.object(switch.time, 'sleep') as sleep:
+        with patch.object(switch, 'shutdown_probe', return_value={'status': 'READY'}) as probe:
             result = switch.after_gate(self.cd, old, unit, 'd' * 32, 'owner', '2026-12-10T14:00:00+00:00')
         self.assertEqual(result, {'status': 'READY'})
-        self.assertEqual(probe.call_count, 2)
-        sleep.assert_called_once()
+        self.assertEqual(probe.call_count, 1)
         self.assertEqual(self.cd.calls, 3)
 
     def test_after_gate_other_probe_failure_is_not_retried(self):
         old, unit = self.cd.owned_runtime()
         fail = subprocess.CalledProcessError(1, ['docker'], stderr='SQ_CHECK_FAILED=POSITIONS\n')
-        with patch.object(switch, 'shutdown_probe', side_effect=fail) as probe, patch.object(switch.time, 'sleep') as sleep:
+        with patch.object(switch, 'shutdown_probe', side_effect=fail) as probe:
             with self.assertRaises(subprocess.CalledProcessError):
                 switch.after_gate(self.cd, old, unit, 'd' * 32, 'owner', '2026-12-10T14:00:00+00:00')
         probe.assert_called_once()
-        sleep.assert_not_called()
 
     def test_after_gate_timeout_does_not_stop_live(self):
         old, unit = self.cd.owned_runtime()
-        with patch.object(switch.time, 'monotonic', side_effect=[0, 91]), patch.object(switch, 'shutdown_probe') as probe:
-            with self.assertRaisesRegex(switch.TransitionError, 'POST_GATE_RECONCILIATION_TIMEOUT'):
+        failure = subprocess.CalledProcessError(1, ['docker'], stderr='SQ_CHECK_FAILED=RECONCILIATION_TIMEOUT\n')
+        with patch.object(switch, 'shutdown_probe', side_effect=failure) as probe:
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
                 switch.after_gate(self.cd, old, unit, 'd' * 32, 'owner', '2026-12-10T14:00:00+00:00')
-        probe.assert_not_called()
+        self.assertIn('RECONCILIATION_TIMEOUT', switch.describe_failure(caught.exception))
+        probe.assert_called_once()
         self.assertNotIn(('stop', OLD_ID), self.cd.events)
 
     def test_changed_paper_image_after_stop_preserves_gate_and_does_not_start(self):
@@ -341,7 +428,7 @@ class SwitchTests(unittest.TestCase):
                         return HEAD
                     if 'image' in args:
                         return IMAGE
-                    return '0' if fault == 'calendar' else '3600'
+                    return '899' if fault == 'calendar' else '3600'
                 with patch.object(switch.Path, 'exists', return_value=False), patch.object(switch.Path, 'is_symlink', return_value=False), \
                         patch.object(switch, 'service', side_effect=self.service), patch.object(switch, 'run', side_effect=command), \
                         patch.object(switch, 'paper_database'), patch.object(self.cd, 'build_info',
